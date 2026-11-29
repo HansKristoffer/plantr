@@ -24,7 +24,7 @@ bun add plantr
 pnpm add plantr
 ```
 
-> **Runtime support:** Works on **Bun >= 1.0** and **Node.js >= 22**. On Bun, `expect` delegates to `bun:test`. On Node.js, `expect` uses a zero-dependency fallback backed by `node:assert/strict` (covering `toBe`, `toEqual`, `toStrictEqual`, `toBeDefined`, `toBeUndefined`, `toBeNull`, `toBeTruthy`, `toBeFalsy`, `toContain`, `toHaveLength`, `toMatch`, `toBeGreaterThan`, `toBeGreaterThanOrEqual`, `toBeLessThan`, `toBeLessThanOrEqual`, `toThrow`, and `.not.*`), or pass your own `expect` (for example Vitest's `expect`) via `createSeederInstance({ expect })`.
+> **Runtime support:** Works on **Bun >= 1.0** and **Node.js >= 22**. On Bun, `expect` delegates to `bun:test`. On Node.js, `expect` uses a zero-dependency fallback backed by `node:assert/strict` that implements the same matchers (see [Assertions](#assertions-expect)). Or pass your own `expect` (for example Vitest's `expect`) via `createSeederInstance({ expect })`.
 
 ## Quick Start
 
@@ -211,6 +211,27 @@ createSeederInstance({
 
 Returns `{ defineSeeder, runSeeders, runSeedersCli, isSeedingActive }`.
 
+### Assertions (`expect`)
+
+`ctx.expect` (and the top-level `expect` export) is `bun:test`'s `expect` on Bun and a `node:assert/strict` fallback on Node.js. Its type, `ExpectFn`, holds the matchers `bun:test` and Vitest share, and the fallback implements each of them:
+
+- **Matchers:** `toBe`, `toEqual`, `toStrictEqual`, `toMatchObject`, `toBeDefined`, `toBeUndefined`, `toBeNull`, `toBeNaN`, `toBeTruthy`, `toBeFalsy`, `toBeInstanceOf`, `toBeTypeOf`, `toContain`, `toContainEqual`, `toHaveLength`, `toHaveProperty`, `toMatch`, `toBeCloseTo`, `toBeGreaterThan`, `toBeGreaterThanOrEqual`, `toBeLessThan`, `toBeLessThanOrEqual`, `toSatisfy`, `toThrow` and `toThrowError`, each with `.not`.
+- **Promises:** `.resolves` and `.rejects`, followed by any matcher. Await the call: `await expect(promise).rejects.toThrow(/already exists/)`. After `.rejects`, `toThrow` matches the rejection reason.
+- **Asymmetric matchers**, inside `toEqual`, `toStrictEqual`, `toMatchObject`, `toContainEqual` and `toHaveProperty`: `expect.any(String)`, `expect.anything()`, `expect.arrayContaining([...])`, `expect.objectContaining({...})`, `expect.stringContaining('...')`, `expect.stringMatching(/.../)` and `expect.closeTo(n, digits)`.
+
+```typescript
+run: async ({ expect, prisma }) => {
+  const order = await prisma.order.create({ data: { total: 1450 } })
+  expect(order).toMatchObject({ total: 1450, status: 'OPEN' })
+  expect(order).toEqual(expect.objectContaining({ id: expect.any(String) }))
+  await expect(prisma.order.create({ data: { id: order.id } })).rejects.toThrow(/Unique constraint/)
+}
+```
+
+`bun:test` matchers outside that set, such as `toBeString`, `toBeArray` or the mock matchers, still run on Bun but are not on `ExpectFn`. Keep their types by passing `bun:test`'s `expect` (`import { expect } from 'bun:test'`, then `createSeederInstance({ expect })`), or use the portable form (`toBeTypeOf('string')`). A custom `expect` keeps its own type on `ctx.expect`, and one that is compatible with `ExpectFn` (such as Vitest's) can depend on seeders defined on an instance that uses the default `expect`.
+
+> **Upgrading from 2.1:** 2.2.0 changed `ctx.expect`'s type from `bun:test`'s `expect` to `ExpectFn` without saying so, and that `ExpectFn` lacked `toMatchObject`, `.resolves`/`.rejects`, `toBeCloseTo` and the asymmetric matchers. They are back, so seeders written for 2.1 compile again without passing `expect`. Only the `bun:test`-only matchers above still need it.
+
 ### `defineSeeder(config)`
 
 ```typescript
@@ -233,8 +254,8 @@ const run = await runSeeders(seeders, {
   printResults: true,       // Print results table and errors (default: true)
   verbose: true,            // Print progress and step lines (default: true)
   continueOnFailure: false, // Continue after failures (default: false)
-  only: ['postSeeder'],     // Autocompleted & checked against seeders (default: all)
-  fresh: ['postSeeder'],    // Ignore cached steps: true for all, or checked seeder names
+  only: ['postSeeder'],     // Autocompleted & checked against seeders (default: all); a string[] is checked when the run starts
+  fresh: ['postSeeder'],    // Ignore cached steps: true for all, or seeder names, checked like `only`
   allowRemote: false,       // Seed a non-local target (default: false)
   concurrency: 1,           // Max independent seeders running in parallel (default: 1; supports Infinity)
   handleSignals: true,      // Tear down and exit on SIGINT/SIGTERM while running (default: true)
@@ -245,6 +266,7 @@ const run = await runSeeders(seeders, {
 - When `run.success` is `true`, `run.outputs` carries every completed seeder's typed output (non-optional for all seeders when `only` is omitted, or for the named seeders when `only` is set).
 - `run.results` is a discriminated union by `status` (`'completed' | 'failed' | 'skipped' | 'pending'`). Narrowing on `r.status === 'failed'` gives non-optional `r.error`, `r.durationMs`, `r.failedStep`, and `r.cachedSteps`; narrowing on `r.status === 'skipped'` gives `r.failedDeps`.
 - Passing a seeder list that omits a declared dependency is caught at compile time by TypeScript as well as at runtime.
+- A literal name in `only` or `fresh` that is not in the list fails to compile. A name typed `string`, say from your own command line, compiles without a cast, and an unknown one throws `UnknownSeederError` (`Unknown seeder "x". Registered seeders: ...`) before anything runs.
 
 When `concurrency > 1` (configured on `createSeederInstance`, per `runSeeders` call, or via `--concurrency` / `-c`):
 - Independent branches of the dependency graph run in parallel, prioritized by **critical-path depth** (longest downstream dependency chains start first so leaf seeders backfill idle slots).

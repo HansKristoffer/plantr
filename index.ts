@@ -60,9 +60,12 @@ export {
 export { isSeedUsageError, SeedUsageError, usageErrorSymbol } from './src/errors.js'
 export type {
 	AnyExpectFn,
+	AsymmetricMatcher,
+	AsymmetricMatchers,
 	ErrorConstructor,
 	ExpectFn,
 	ExpectMatchers,
+	TypeOfName,
 } from './src/expect.js'
 export { expect } from './src/expect.js'
 export type { ColorName, StyleName } from './src/formatting.js'
@@ -100,6 +103,7 @@ export { createStepRunner } from './src/step.js'
 // Types
 export type {
 	BaseSeederContext,
+	CheckSeederNames,
 	CompletedSeederResult,
 	DepsFromSeeders,
 	FailedSeederResult,
@@ -116,6 +120,7 @@ export type {
 	SeederConfig,
 	SeederDeps,
 	SeederName,
+	SeederNameInput,
 	SeederOutput,
 	SeederOutputs,
 	SeederResult,

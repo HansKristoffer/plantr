@@ -1077,6 +1077,12 @@ describe('integration', () => {
 					only: ['ghost'],
 				}),
 			).rejects.toThrow(UnknownSeederError)
+
+			// A name typed on a command line is a string: no cast, and the run refuses it
+			const fromCli: string = 'ghost'
+			await expect(runSeeders(all, { verbose: false, only: [fromCli] })).rejects.toThrow(
+				'Unknown seeder "ghost". Registered seeders: other, post, user',
+			)
 		})
 
 		it('should seed faker per seeder when fakerSeed is set', async () => {

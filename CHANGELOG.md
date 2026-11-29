@@ -14,6 +14,11 @@
 
 * support Node.js &gt;= 22 runtime, custom expect, and emulator target guard ([#8](https://github.com/HansKristoffer/plantr/issues/8)) ([a8c0c83](https://github.com/HansKristoffer/plantr/commit/a8c0c832a1ca783f07a32171a068ac7280ac5d2f))
 
+
+### Notes
+
+* Undocumented type change: `ctx.expect` became the portable `ExpectFn` instead of `bun:test`'s `expect`, and `ExpectFn` lacked `toMatchObject`, `.resolves`/`.rejects`, `toBeCloseTo` and the asymmetric matchers (`expect.any`, `expect.arrayContaining`, ...). Seeders that used them stopped compiling unless they passed `bun:test`'s `expect`. A later release adds them back (README, "Assertions").
+
 ## [2.1.0](https://github.com/HansKristoffer/plantr/compare/v2.0.0...v2.1.0) (2026-11-25)
 
 
