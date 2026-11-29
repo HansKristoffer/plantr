@@ -1,5 +1,12 @@
 # Changelog
 
+## [2.4.0](https://github.com/HansKristoffer/plantr/compare/v2.3.0...v2.4.0) (2026-11-29)
+
+
+### Features
+
+* restore the bun:test matchers on ctx.expect and accept string names in only ([#12](https://github.com/HansKristoffer/plantr/issues/12)) ([c516739](https://github.com/HansKristoffer/plantr/commit/c516739dca47dbcc409f59027602d460e10479d1))
+
 ## [2.3.0](https://github.com/HansKristoffer/plantr/compare/v2.2.0...v2.3.0) (2026-11-26)
 
 
