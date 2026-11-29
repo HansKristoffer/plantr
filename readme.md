@@ -254,8 +254,8 @@ const run = await runSeeders(seeders, {
   printResults: true,       // Print results table and errors (default: true)
   verbose: true,            // Print progress and step lines (default: true)
   continueOnFailure: false, // Continue after failures (default: false)
-  only: ['postSeeder'],     // Autocompleted & checked against seeders (default: all)
-  fresh: ['postSeeder'],    // Ignore cached steps: true for all, or checked seeder names
+  only: ['postSeeder'],     // Autocompleted & checked against seeders (default: all); a string[] is checked when the run starts
+  fresh: ['postSeeder'],    // Ignore cached steps: true for all, or seeder names, checked like `only`
   allowRemote: false,       // Seed a non-local target (default: false)
   concurrency: 1,           // Max independent seeders running in parallel (default: 1; supports Infinity)
   handleSignals: true,      // Tear down and exit on SIGINT/SIGTERM while running (default: true)
@@ -266,6 +266,7 @@ const run = await runSeeders(seeders, {
 - When `run.success` is `true`, `run.outputs` carries every completed seeder's typed output (non-optional for all seeders when `only` is omitted, or for the named seeders when `only` is set).
 - `run.results` is a discriminated union by `status` (`'completed' | 'failed' | 'skipped' | 'pending'`). Narrowing on `r.status === 'failed'` gives non-optional `r.error`, `r.durationMs`, `r.failedStep`, and `r.cachedSteps`; narrowing on `r.status === 'skipped'` gives `r.failedDeps`.
 - Passing a seeder list that omits a declared dependency is caught at compile time by TypeScript as well as at runtime.
+- A literal name in `only` or `fresh` that is not in the list fails to compile. A name typed `string`, say from your own command line, compiles without a cast, and an unknown one throws `UnknownSeederError` (`Unknown seeder "x". Registered seeders: ...`) before anything runs.
 
 When `concurrency > 1` (configured on `createSeederInstance`, per `runSeeders` call, or via `--concurrency` / `-c`):
 - Independent branches of the dependency graph run in parallel, prioritized by **critical-path depth** (longest downstream dependency chains start first so leaf seeders backfill idle slots).

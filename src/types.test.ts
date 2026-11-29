@@ -190,6 +190,26 @@ describe('TypeScript ergonomics and type safety', () => {
 			}
 		})
 
+		// A name read from a command line is a plain string: it compiles, and the run checks it
+		void (async () => {
+			const fromCli: string = process.argv[2] ?? 'post'
+			const res = await runSeeders([user, post, extra], { only: [fromCli], fresh: [fromCli] })
+			if (res.success) {
+				assertType<Equal<typeof res.outputs.post, { postId: string } | undefined>>()
+			}
+			const names: string[] = process.argv.slice(2)
+			await runSeeders([user, post], { only: names })
+			// A list mixing a literal and a string is a string[]: the run checks it
+			await runSeeders([user, post], { only: ['post', fromCli] })
+		})
+
+		// A typo next to a valid literal name is still caught
+		void (() =>
+			runSeeders([user, post], {
+				// @ts-expect-error "pst" is not a registered seeder name
+				only: ['post', 'pst'],
+			}))
+
 		// Dynamic arrays gracefully widen to string without breaking
 		void (async () => {
 			const dynamic: Seeder<BaseSeederContext>[] = [user, post]

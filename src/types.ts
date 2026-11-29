@@ -182,6 +182,27 @@ export type SeederResultFor<TSeeders extends readonly SeederAny[]> =
 			: never
 		: never
 
+/**
+ * A seeder name for `only` / `fresh`: one of `TName`, or any `string` (a name read from a
+ * command line). Editors still suggest the `TName` members.
+ */
+export type SeederNameInput<TName extends string> = TName | (string & {})
+
+/**
+ * Checks the `only` / `fresh` names of `TOptions` against `TName`: a literal name that is
+ * not a seeder fails to compile, while a list typed `string[]` is accepted and checked
+ * at run time (`UnknownSeederError`).
+ */
+export type CheckSeederNames<TOptions, TName extends string> = {
+	[K in keyof TOptions]: K extends 'only' | 'fresh'
+		? TOptions[K] extends readonly (infer TItem)[]
+			? string extends TItem
+				? TOptions[K]
+				: readonly TName[]
+			: TOptions[K]
+		: TOptions[K]
+}
+
 /** Options for the seeder runner */
 export type RunSeedersOptions<TName extends string = string> = {
 	/** Whether to print the results table (default: true) */
@@ -196,7 +217,8 @@ export type RunSeedersOptions<TName extends string = string> = {
 	continueOnFailure?: boolean | undefined
 	/**
 	 * Run only these seeders and everything they depend on, in dependency order.
-	 * Throws `UnknownSeederError` for a name that is not registered.
+	 * A literal name must be a seeder; a `string` (say, from a command line) compiles, and
+	 * one that is not a seeder throws `UnknownSeederError` before anything runs.
 	 */
 	only?: readonly TName[] | undefined
 	/**

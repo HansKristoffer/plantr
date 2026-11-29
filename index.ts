@@ -103,6 +103,7 @@ export { createStepRunner } from './src/step.js'
 // Types
 export type {
 	BaseSeederContext,
+	CheckSeederNames,
 	CompletedSeederResult,
 	DepsFromSeeders,
 	FailedSeederResult,
@@ -119,6 +120,7 @@ export type {
 	SeederConfig,
 	SeederDeps,
 	SeederName,
+	SeederNameInput,
 	SeederOutput,
 	SeederOutputs,
 	SeederResult,

@@ -9,6 +9,7 @@ import { isSeedingActive } from './seeding-state.js'
 import { createStepRunner, type SeederCache, type StepRunner } from './step.js'
 import type {
 	BaseSeederContext,
+	CheckSeederNames,
 	MaybePromise,
 	Prettify,
 	RunSeedersOptions,
@@ -16,6 +17,7 @@ import type {
 	Seeder,
 	SeederConfig,
 	SeederName,
+	SeederNameInput,
 	ValidateSeeders,
 } from './types.js'
 
@@ -253,7 +255,8 @@ export type SeederInstance<TContext extends object = BaseSeederContext> = {
 	 *
 	 * - Enforces context compatibility across seeders at compile time
 	 * - Flags missing dependencies at compile time when passing known seeders
-	 * - Autocompletes and checks `only` and `fresh` against the registered seeder names
+	 * - Autocompletes and checks `only` and `fresh` against the registered seeder names;
+	 *   a `string` name (from a command line) compiles and is checked when the run starts
 	 * - Returns strongly typed `outputs` and discriminated-union `results`
 	 *
 	 * @param seeders - Array of seeders to run
@@ -264,10 +267,12 @@ export type SeederInstance<TContext extends object = BaseSeederContext> = {
 	 */
 	runSeeders: <
 		const TSeeders extends readonly Seeder<TContext, string, unknown, string>[],
-		const TOptions extends RunSeedersOptions<SeederName<TSeeders[number]>> | undefined = undefined,
+		const TOptions extends
+			| RunSeedersOptions<SeederNameInput<SeederName<TSeeders[number]>>>
+			| undefined = undefined,
 	>(
 		seeders: TSeeders & ValidateSeeders<TSeeders>,
-		options?: TOptions,
+		options?: TOptions & CheckSeederNames<TOptions, SeederName<TSeeders[number]>>,
 	) => Promise<RunSeedersResult<TSeeders, TOptions>>
 
 	/**
