@@ -24,7 +24,7 @@ bun add plantr
 pnpm add plantr
 ```
 
-> **Runtime support:** Works on **Bun >= 1.0** and **Node.js >= 22**. On Bun, `expect` delegates to `bun:test`. On Node.js, `expect` uses a zero-dependency fallback backed by `node:assert/strict` (covering `toBe`, `toEqual`, `toStrictEqual`, `toBeDefined`, `toBeUndefined`, `toBeNull`, `toBeTruthy`, `toBeFalsy`, `toContain`, `toHaveLength`, `toMatch`, `toBeGreaterThan`, `toBeGreaterThanOrEqual`, `toBeLessThan`, `toBeLessThanOrEqual`, `toThrow`, and `.not.*`), or pass your own `expect` (for example Vitest's `expect`) via `createSeederInstance({ expect })`.
+> **Runtime support:** Works on **Bun >= 1.0** and **Node.js >= 22**. On Bun, `expect` delegates to `bun:test`. On Node.js, `expect` uses a zero-dependency fallback backed by `node:assert/strict` that implements the same matchers (see [Assertions](#assertions-expect)). Or pass your own `expect` (for example Vitest's `expect`) via `createSeederInstance({ expect })`.
 
 ## Quick Start
 
@@ -210,6 +210,27 @@ createSeederInstance({
 ```
 
 Returns `{ defineSeeder, runSeeders, runSeedersCli, isSeedingActive }`.
+
+### Assertions (`expect`)
+
+`ctx.expect` (and the top-level `expect` export) is `bun:test`'s `expect` on Bun and a `node:assert/strict` fallback on Node.js. Its type, `ExpectFn`, holds the matchers `bun:test` and Vitest share, and the fallback implements each of them:
+
+- **Matchers:** `toBe`, `toEqual`, `toStrictEqual`, `toMatchObject`, `toBeDefined`, `toBeUndefined`, `toBeNull`, `toBeNaN`, `toBeTruthy`, `toBeFalsy`, `toBeInstanceOf`, `toBeTypeOf`, `toContain`, `toContainEqual`, `toHaveLength`, `toHaveProperty`, `toMatch`, `toBeCloseTo`, `toBeGreaterThan`, `toBeGreaterThanOrEqual`, `toBeLessThan`, `toBeLessThanOrEqual`, `toSatisfy`, `toThrow` and `toThrowError`, each with `.not`.
+- **Promises:** `.resolves` and `.rejects`, followed by any matcher. Await the call: `await expect(promise).rejects.toThrow(/already exists/)`. After `.rejects`, `toThrow` matches the rejection reason.
+- **Asymmetric matchers**, inside `toEqual`, `toStrictEqual`, `toMatchObject`, `toContainEqual` and `toHaveProperty`: `expect.any(String)`, `expect.anything()`, `expect.arrayContaining([...])`, `expect.objectContaining({...})`, `expect.stringContaining('...')`, `expect.stringMatching(/.../)` and `expect.closeTo(n, digits)`.
+
+```typescript
+run: async ({ expect, prisma }) => {
+  const order = await prisma.order.create({ data: { total: 1450 } })
+  expect(order).toMatchObject({ total: 1450, status: 'OPEN' })
+  expect(order).toEqual(expect.objectContaining({ id: expect.any(String) }))
+  await expect(prisma.order.create({ data: { id: order.id } })).rejects.toThrow(/Unique constraint/)
+}
+```
+
+`bun:test` matchers outside that set, such as `toBeString`, `toBeArray` or the mock matchers, still run on Bun but are not on `ExpectFn`. Keep their types by passing `bun:test`'s `expect` (`import { expect } from 'bun:test'`, then `createSeederInstance({ expect })`), or use the portable form (`toBeTypeOf('string')`). A custom `expect` keeps its own type on `ctx.expect`, and one that is compatible with `ExpectFn` (such as Vitest's) can depend on seeders defined on an instance that uses the default `expect`.
+
+> **Upgrading from 2.1:** 2.2.0 changed `ctx.expect`'s type from `bun:test`'s `expect` to `ExpectFn` without saying so, and that `ExpectFn` lacked `toMatchObject`, `.resolves`/`.rejects`, `toBeCloseTo` and the asymmetric matchers. They are back, so seeders written for 2.1 compile again without passing `expect`. Only the `bun:test`-only matchers above still need it.
 
 ### `defineSeeder(config)`
 

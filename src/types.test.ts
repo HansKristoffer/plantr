@@ -232,6 +232,54 @@ describe('TypeScript ergonomics and type safety', () => {
 		expect(true).toBe(true)
 	})
 
+	it('types the default expect with the matchers bun:test and Vitest share', () => {
+		const { defineSeeder } = createSeederInstance()
+		class NotFound extends Error {}
+
+		// A seeder written against 2.1, when ctx.expect was bun:test's type, compiles unchanged
+		void defineSeeder({
+			name: 'matchers',
+			run: async ({ expect: exp }) => {
+				const order = { id: 'o1', lines: [{ sku: 'a' }], total: 1450.01, tags: ['x', 'y'] }
+				exp(order).toMatchObject({ id: 'o1', lines: [{ sku: 'a' }] })
+				exp(order).toEqual({
+					id: exp.any(String),
+					lines: exp.arrayContaining([exp.objectContaining({ sku: 'a' })]),
+					total: exp.closeTo(1450, 1),
+					tags: [exp.stringContaining('x'), exp.stringMatching(/^y$/)],
+				})
+				exp(order).toEqual(exp.objectContaining({ id: exp.anything() }))
+				exp(order).toHaveProperty('lines[0].sku', 'a')
+				exp(order).toHaveProperty(['lines', 0])
+				exp(order.lines).toContainEqual({ sku: 'a' })
+				exp(order.total).toBeCloseTo(1450.01, 2)
+				exp(order.total).not.toBeNaN()
+				exp(order.id).toBeTypeOf('string')
+				exp(order.total).toSatisfy((total) => {
+					assertType<Equal<typeof total, number>>()
+					return total > 0
+				})
+				exp(new NotFound()).toBeInstanceOf(NotFound)
+				exp(() => {
+					throw new NotFound()
+				}).toThrowError(NotFound)
+
+				await exp(Promise.resolve(order)).resolves.toMatchObject({ id: 'o1' })
+				await exp(Promise.resolve(1)).resolves.not.toBeNull()
+				await exp(Promise.reject(new NotFound('gone'))).rejects.toThrow(/gone/)
+				await exp(Promise.reject(new NotFound('gone'))).rejects.toMatchObject({ message: 'gone' })
+
+				// bun:test-only matchers need bun:test's expect: createSeederInstance({ expect })
+				// @ts-expect-error toBeString is bun:test-only, not on the portable ExpectMatchers
+				exp(order.id).toBeString()
+				// @ts-expect-error toBeTypeOf takes a typeof result
+				exp(order.id).toBeTypeOf('text')
+			},
+		})
+
+		expect(true).toBe(true)
+	})
+
 	it('types portable ExpectFn and custom expect (bun:test & Vitest-shaped) cleanly', () => {
 		// bun:test expect is assignable to portable ExpectFn
 		const bunAsPortable: ExpectFn = expect
@@ -260,7 +308,20 @@ describe('TypeScript ergonomics and type safety', () => {
 		}
 		interface VitestExpect {
 			<T = unknown>(actual: T, message?: string): VitestAssertion<T>
-			any(ctor: ErrorConstructor): unknown
+			// biome-ignore lint/suspicious/noExplicitAny: Vitest types asymmetric matchers as any
+			any(ctor: unknown): any
+			// biome-ignore lint/suspicious/noExplicitAny: Vitest types asymmetric matchers as any
+			anything(): any
+			// biome-ignore lint/suspicious/noExplicitAny: Vitest types asymmetric matchers as any
+			arrayContaining<T = unknown>(expected: T[]): any
+			// biome-ignore lint/suspicious/noExplicitAny: Vitest types asymmetric matchers as any
+			objectContaining<T = unknown>(expected: T): any
+			// biome-ignore lint/suspicious/noExplicitAny: Vitest types asymmetric matchers as any
+			stringContaining(expected: string): any
+			// biome-ignore lint/suspicious/noExplicitAny: Vitest types asymmetric matchers as any
+			stringMatching(expected: string | RegExp): any
+			// biome-ignore lint/suspicious/noExplicitAny: Vitest types asymmetric matchers as any
+			closeTo(expected: number, precision?: number): any
 		}
 		const fakeVitestExpect = (() => ({}) as VitestAssertion) as unknown as VitestExpect
 		const vitestAsPortable: ExpectFn = fakeVitestExpect

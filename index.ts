@@ -60,9 +60,12 @@ export {
 export { isSeedUsageError, SeedUsageError, usageErrorSymbol } from './src/errors.js'
 export type {
 	AnyExpectFn,
+	AsymmetricMatcher,
+	AsymmetricMatchers,
 	ErrorConstructor,
 	ExpectFn,
 	ExpectMatchers,
+	TypeOfName,
 } from './src/expect.js'
 export { expect } from './src/expect.js'
 export type { ColorName, StyleName } from './src/formatting.js'

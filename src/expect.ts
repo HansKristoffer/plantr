@@ -1,5 +1,6 @@
 import assert, { AssertionError } from 'node:assert/strict'
 import { createRequire } from 'node:module'
+import { isDeepStrictEqual } from 'node:util'
 import { inspectValue } from './formatting.js'
 
 /** Constructor type accepted by `toThrow(...)` */
@@ -11,31 +12,83 @@ export type ErrorConstructor = abstract new (...args: any[]) => unknown
 export type AnyExpectFn = Function
 
 /**
- * Portable assertion matchers supported across Bun (`bun:test`) and Node.js (built-in fallback).
- * Compatible with `bun:test`, Vitest, and Jest `expect` implementations.
+ * What an asymmetric matcher such as `expect.any(String)` returns. It is `any`, as in
+ * `bun:test` and Vitest, so a matcher fits wherever an expected value does.
+ */
+// biome-ignore lint/suspicious/noExplicitAny: matches bun:test and Vitest, which type asymmetric matchers as any
+export type AsymmetricMatcher = any
+
+/** A `typeof` result, for `toBeTypeOf(...)` */
+export type TypeOfName =
+	| 'bigint'
+	| 'boolean'
+	| 'function'
+	| 'number'
+	| 'object'
+	| 'string'
+	| 'symbol'
+	| 'undefined'
+
+/**
+ * Portable assertion matchers: the ones `bun:test` and Vitest share, which the
+ * Node.js fallback implements too.
  */
 export interface ExpectMatchers<T = unknown> {
 	readonly not: ExpectMatchers<unknown>
+	/** Matchers for the value the promise resolves to. Await the matcher call. */
+	readonly resolves: ExpectMatchers<Awaited<T>>
+	/** Matchers for the reason the promise rejects with. Await the matcher call. */
+	readonly rejects: ExpectMatchers<unknown>
 	toBe<E = T>(expected: E): void
 	toEqual<E = T>(expected: E): void
 	toStrictEqual<E = T>(expected: E): void
+	toMatchObject(subset: object): void
 	toBeDefined(): void
 	toBeUndefined(): void
 	toBeNull(): void
+	toBeNaN(): void
 	toBeTruthy(): void
 	toBeFalsy(): void
+	toBeInstanceOf(expected: ErrorConstructor): void
+	toBeTypeOf(expected: TypeOfName): void
 	toContain(expected: unknown): void
+	toContainEqual(expected: unknown): void
 	toHaveLength(length: number): void
+	toHaveProperty(keyPath: string | number | readonly (string | number)[], value?: unknown): void
 	toMatch(expected: string | RegExp): void
+	toBeCloseTo(expected: number, numDigits?: number): void
 	toBeGreaterThan(expected: number | bigint): void
 	toBeGreaterThanOrEqual(expected: number | bigint): void
 	toBeLessThan(expected: number | bigint): void
 	toBeLessThanOrEqual(expected: number | bigint): void
+	toSatisfy(predicate: (value: T) => boolean): void
 	toThrow(expected?: string | RegExp | Error | ErrorConstructor): void
+	toThrowError(expected?: string | RegExp | Error | ErrorConstructor): void
 }
 
-/** Portable `expect` function signature available in `BaseSeederContext` */
-export type ExpectFn = <T = unknown>(actual: T, message?: string) => ExpectMatchers<T>
+/** Asymmetric matchers on `expect`, for use inside `toEqual`, `toMatchObject` and friends */
+export interface AsymmetricMatchers {
+	/** Any value made by this constructor; `String`, `Number`, `Boolean`, `BigInt` and `Symbol` match primitives too */
+	// biome-ignore lint/suspicious/noExplicitAny: accepts constructors and plain functions with any parameters
+	any(type: ErrorConstructor | ((...args: any[]) => unknown)): AsymmetricMatcher
+	/** Anything but `null` or `undefined` */
+	anything(): AsymmetricMatcher
+	/** An array holding each of these items (compared like `toEqual`), in any order */
+	arrayContaining(expected: unknown[]): AsymmetricMatcher
+	/** An object with these properties (compared like `toEqual`) */
+	objectContaining(expected: object): AsymmetricMatcher
+	/** A string containing this text */
+	stringContaining(expected: string): AsymmetricMatcher
+	/** A string matching this pattern; a string pattern is read as a regular expression */
+	stringMatching(expected: string | RegExp): AsymmetricMatcher
+	/** A number within `10 ** -numDigits / 2` of this one (`numDigits` defaults to 2) */
+	closeTo(expected: number, numDigits?: number): AsymmetricMatcher
+}
+
+/** Portable `expect` function available in `BaseSeederContext` */
+export interface ExpectFn extends AsymmetricMatchers {
+	<T = unknown>(actual: T, message?: string): ExpectMatchers<T>
+}
 
 function isPlainObject(value: object): value is Record<string | symbol, unknown> {
 	const proto = Object.getPrototypeOf(value)
@@ -79,6 +132,194 @@ function normalizeForEqual(value: unknown, seen = new WeakMap<object, unknown>()
 	return value
 }
 
+/** Shown by `node:util` and `Bun.inspect`, so a failed match prints `Any<String>` */
+const inspectCustom = Symbol.for('nodejs.util.inspect.custom')
+
+class Asymmetric {
+	constructor(
+		private readonly description: string,
+		private readonly test: (actual: unknown) => boolean,
+	) {}
+
+	asymmetricMatch(actual: unknown): boolean {
+		return this.test(actual)
+	}
+
+	toString(): string {
+		return this.description
+	}
+
+	[inspectCustom](): string {
+		return this.description
+	}
+}
+
+/** Ours, or any jest-style matcher (Vitest, bun:test) that slipped into an expected value */
+function isAsymmetric(value: unknown): value is { asymmetricMatch(actual: unknown): boolean } {
+	return (
+		value !== null &&
+		typeof value === 'object' &&
+		typeof (value as { asymmetricMatch?: unknown }).asymmetricMatch === 'function'
+	)
+}
+
+function ownEnumerableKeys(value: object): (string | symbol)[] {
+	return Reflect.ownKeys(value).filter(
+		(key) => Object.getOwnPropertyDescriptor(value, key)?.enumerable,
+	)
+}
+
+function emptyLike(value: object): Record<string | symbol, unknown> {
+	return Object.getPrototypeOf(value) === null ? Object.create(null) : {}
+}
+
+/**
+ * Copy `expected` with every asymmetric matcher that accepts its counterpart in `actual`
+ * swapped for that counterpart, so `assert.deepStrictEqual` can compare the rest.
+ * A matcher that does not accept stays in place and shows up in the diff.
+ */
+function withMatchedValues(
+	actual: unknown,
+	expected: unknown,
+	seen = new WeakMap<object, unknown>(),
+): unknown {
+	if (isAsymmetric(expected)) return expected.asymmetricMatch(actual) ? actual : expected
+	if (expected === null || typeof expected !== 'object') return expected
+	if (seen.has(expected)) return seen.get(expected)
+
+	if (Array.isArray(expected)) {
+		if (!Array.isArray(actual)) return expected
+		const copy: unknown[] = new Array(expected.length)
+		seen.set(expected, copy)
+		for (let i = 0; i < expected.length; i++) {
+			if (i in expected) copy[i] = withMatchedValues(actual[i], expected[i], seen)
+		}
+		return copy
+	}
+
+	if (isPlainObject(expected)) {
+		if (actual === null || typeof actual !== 'object') return expected
+		const copy = emptyLike(expected)
+		seen.set(expected, copy)
+		const source = actual as Record<string | symbol, unknown>
+		for (const key of ownEnumerableKeys(expected)) {
+			copy[key] = withMatchedValues(source[key], expected[key], seen)
+		}
+		return copy
+	}
+
+	return expected
+}
+
+/** `toEqual` semantics, asymmetric matchers included, as a boolean */
+function equals(actual: unknown, expected: unknown): boolean {
+	const normalized = normalizeForEqual(actual)
+	return isDeepStrictEqual(normalized, withMatchedValues(normalized, normalizeForEqual(expected)))
+}
+
+/**
+ * The part of `actual` that `toMatchObject(subset)` compares: for each plain object in
+ * `subset`, only the keys it names (own or inherited on `actual`); arrays element by
+ * element when the lengths agree; anything else whole.
+ */
+function projectSubset(actual: unknown, subset: unknown, seen = new WeakSet<object>()): unknown {
+	if (subset === null || typeof subset !== 'object' || isAsymmetric(subset)) return actual
+	if (actual === null || typeof actual !== 'object' || seen.has(subset)) return actual
+	seen.add(subset)
+
+	if (Array.isArray(subset)) {
+		if (!Array.isArray(actual) || actual.length !== subset.length) return actual
+		return actual.map((item, i) => projectSubset(item, subset[i], seen))
+	}
+	if (!isPlainObject(subset) || Array.isArray(actual)) return actual
+
+	const source = actual as Record<string | symbol, unknown>
+	const projected = emptyLike(subset)
+	for (const key of ownEnumerableKeys(subset)) {
+		if (key in source) projected[key] = projectSubset(source[key], subset[key], seen)
+	}
+	return projected
+}
+
+/** `'a.b[0]'`, `['a', 'b', 0]` or `0` as path segments for `toHaveProperty` */
+function propertyPath(
+	keyPath: string | number | readonly (string | number)[],
+): (string | number)[] {
+	if (typeof keyPath === 'number') return [keyPath]
+	if (typeof keyPath !== 'string') return [...keyPath]
+	return keyPath
+		.replace(/\[(\d+)\]/g, '.$1')
+		.split('.')
+		.filter((segment) => segment !== '')
+}
+
+function isCloseTo(actual: number, expected: number, numDigits: number): boolean {
+	if (actual === expected) return true
+	return Math.abs(expected - actual) < 10 ** -numDigits / 2
+}
+
+function isInstanceOf(value: unknown, type: unknown): boolean {
+	switch (type) {
+		case String:
+			return typeof value === 'string' || value instanceof String
+		case Number:
+			return typeof value === 'number' || value instanceof Number
+		case Boolean:
+			return typeof value === 'boolean' || value instanceof Boolean
+		case BigInt:
+			return typeof value === 'bigint'
+		case Symbol:
+			return typeof value === 'symbol'
+		case Function:
+			return typeof value === 'function'
+		case Object:
+			return value !== null && typeof value === 'object'
+		default:
+			return typeof type === 'function' && value instanceof type
+	}
+}
+
+function freshRegExp(pattern: RegExp): RegExp {
+	return pattern.global || pattern.sticky ? new RegExp(pattern.source, pattern.flags) : pattern
+}
+
+const asymmetricMatchers: AsymmetricMatchers = {
+	any: (type) => new Asymmetric(`Any<${type.name}>`, (actual) => isInstanceOf(actual, type)),
+	anything: () => new Asymmetric('Anything', (actual) => actual !== null && actual !== undefined),
+	arrayContaining: (expected) =>
+		new Asymmetric(
+			`ArrayContaining ${inspectValue(expected)}`,
+			(actual) =>
+				Array.isArray(actual) && expected.every((item) => actual.some((a) => equals(a, item))),
+		),
+	objectContaining: (expected) =>
+		new Asymmetric(`ObjectContaining ${inspectValue(expected)}`, (actual) => {
+			if (actual === null || typeof actual !== 'object') return false
+			const source = actual as Record<string | symbol, unknown>
+			const wanted = expected as Record<string | symbol, unknown>
+			return ownEnumerableKeys(expected).every(
+				(key) => key in source && equals(source[key], wanted[key]),
+			)
+		}),
+	stringContaining: (expected) =>
+		new Asymmetric(
+			`StringContaining ${inspectValue(expected)}`,
+			(actual) => typeof actual === 'string' && actual.includes(expected),
+		),
+	stringMatching: (expected) => {
+		const pattern = typeof expected === 'string' ? new RegExp(expected) : expected
+		return new Asymmetric(
+			`StringMatching ${pattern}`,
+			(actual) => typeof actual === 'string' && freshRegExp(pattern).test(actual),
+		)
+	},
+	closeTo: (expected, numDigits = 2) =>
+		new Asymmetric(
+			`NumberCloseTo ${expected} (${numDigits} digits)`,
+			(actual) => typeof actual === 'number' && isCloseTo(actual, expected, numDigits),
+		),
+}
+
 function sameValueZero(a: unknown, b: unknown): boolean {
 	return a === b || (Number.isNaN(a) && Number.isNaN(b))
 }
@@ -115,9 +356,7 @@ function matchesThrown(
 	}
 	if (expected instanceof RegExp) {
 		const errorMessage = thrown instanceof Error ? thrown.message : String(thrown)
-		const re =
-			expected.global || expected.sticky ? new RegExp(expected.source, expected.flags) : expected
-		return re.test(errorMessage)
+		return freshRegExp(expected).test(errorMessage)
 	}
 	if (expected instanceof Error) {
 		if (!(thrown instanceof Error)) return false
@@ -145,11 +384,112 @@ function failAssertion(
 	})
 }
 
+/**
+ * @param rejected `actual` is a rejection reason (`.rejects`), so `toThrow` matches it
+ * directly instead of calling it
+ */
 function createMatchers<T>(
 	actual: T,
 	message: string | undefined,
 	negated: boolean,
+	rejected = false,
 ): ExpectMatchers<T> {
+	const check = (passed: boolean, description: string, expected: unknown, operator: string) => {
+		if (negated ? passed : !passed) {
+			failAssertion(
+				`Expected ${inspectValue(actual)} ${negated ? 'not ' : ''}${description}`,
+				actual,
+				expected,
+				negated ? `not ${operator}` : operator,
+				message,
+			)
+		}
+	}
+
+	const compareDeep = (actualValue: unknown, expectedValue: unknown, operator: string) => {
+		try {
+			if (negated) {
+				assert.notDeepStrictEqual(actualValue, expectedValue, message)
+			} else {
+				assert.deepStrictEqual(actualValue, expectedValue, message)
+			}
+		} catch (err) {
+			if (err instanceof AssertionError) {
+				failAssertion(
+					err.message,
+					actual,
+					expectedValue,
+					negated ? `not ${operator}` : operator,
+					message,
+				)
+			}
+			throw err
+		}
+	}
+
+	const throwsLike = (expected?: string | RegExp | Error | ErrorConstructor): void => {
+		if (!rejected && typeof actual !== 'function') {
+			failAssertion(
+				`Expected a function for toThrow, received ${typeof actual} (${inspectValue(actual)})`,
+				actual,
+				expected,
+				'toThrow',
+				message,
+			)
+		}
+		let threw = rejected
+		let thrown: unknown = rejected ? actual : undefined
+		if (!rejected) {
+			try {
+				;(actual as () => unknown)()
+			} catch (err) {
+				threw = true
+				thrown = err
+			}
+		}
+
+		if (!threw) {
+			if (!negated) {
+				failAssertion(
+					expected === undefined
+						? 'Expected function to throw'
+						: `Expected function to throw ${inspectValue(expected)}, but it did not throw`,
+					undefined,
+					expected,
+					'toThrow',
+					message,
+				)
+			}
+			return
+		}
+
+		if (expected === undefined) {
+			if (negated) {
+				failAssertion(
+					`Expected function not to throw, but it threw ${inspectValue(thrown)}`,
+					thrown,
+					undefined,
+					'not toThrow',
+					message,
+				)
+			}
+			return
+		}
+
+		const matched = matchesThrown(thrown, expected)
+		if (negated ? matched : !matched) {
+			failAssertion(
+				negated
+					? `Expected function not to throw matching ${inspectValue(expected)}, but it threw ${inspectValue(thrown)}`
+					: `Expected function to throw matching ${inspectValue(expected)}, but it threw ${inspectValue(thrown)}`,
+				thrown,
+				expected,
+				negated ? 'not toThrow' : 'toThrow',
+				message,
+			)
+		}
+	}
+
 	const checkComparison = (
 		expected: number | bigint,
 		operator: '>' | '>=' | '<' | '<=',
@@ -179,7 +519,17 @@ function createMatchers<T>(
 
 	return {
 		get not(): ExpectMatchers<unknown> {
-			return createMatchers(actual as unknown, message, !negated)
+			return createMatchers(actual as unknown, message, !negated, rejected)
+		},
+
+		get resolves(): ExpectMatchers<Awaited<T>> {
+			return createPromiseMatchers(actual, message, negated, 'resolves') as ExpectMatchers<
+				Awaited<T>
+			>
+		},
+
+		get rejects(): ExpectMatchers<unknown> {
+			return createPromiseMatchers(actual, message, negated, 'rejects')
 		},
 
 		toBe<E = T>(expected: E): void {
@@ -191,35 +541,26 @@ function createMatchers<T>(
 		},
 
 		toEqual<E = T>(expected: E): void {
-			const normActual = normalizeForEqual(actual)
-			const normExpected = normalizeForEqual(expected)
-			if (negated) {
-				try {
-					assert.notDeepStrictEqual(normActual, normExpected, message)
-				} catch (err) {
-					if (err instanceof AssertionError) {
-						failAssertion(err.message, actual, expected, 'not toEqual', message)
-					}
-					throw err
-				}
-			} else {
-				try {
-					assert.deepStrictEqual(normActual, normExpected, message)
-				} catch (err) {
-					if (err instanceof AssertionError) {
-						failAssertion(err.message, actual, expected, 'toEqual', message)
-					}
-					throw err
-				}
-			}
+			const normalized = normalizeForEqual(actual)
+			compareDeep(normalized, withMatchedValues(normalized, normalizeForEqual(expected)), 'toEqual')
 		},
 
 		toStrictEqual<E = T>(expected: E): void {
-			if (negated) {
-				assert.notDeepStrictEqual(actual, expected, message)
-			} else {
-				assert.deepStrictEqual(actual, expected, message)
+			compareDeep(actual, withMatchedValues(actual, expected), 'toStrictEqual')
+		},
+
+		toMatchObject(subset: object): void {
+			if (actual === null || typeof actual !== 'object') {
+				failAssertion(
+					`Expected an object for toMatchObject, received ${inspectValue(actual)}`,
+					actual,
+					subset,
+					'toMatchObject',
+					message,
+				)
 			}
+			const projected = projectSubset(actual, subset)
+			compareDeep(projected, withMatchedValues(projected, subset), 'toMatchObject')
 		},
 
 		toBeDefined(): void {
@@ -277,6 +618,93 @@ function createMatchers<T>(
 					message,
 				)
 			}
+		},
+
+		toBeNaN(): void {
+			check(Number.isNaN(actual), 'to be NaN', Number.NaN, 'toBeNaN')
+		},
+
+		toBeInstanceOf(expected: ErrorConstructor): void {
+			check(
+				actual instanceof expected,
+				`to be an instance of ${expected.name || inspectValue(expected)}`,
+				expected,
+				'toBeInstanceOf',
+			)
+		},
+
+		toBeTypeOf(expected: TypeOfName): void {
+			check(typeof actual === expected, `to be of type ${expected}`, expected, 'toBeTypeOf')
+		},
+
+		toContainEqual(expected: unknown): void {
+			if (
+				actual === null ||
+				actual === undefined ||
+				typeof (actual as unknown as Iterable<unknown>)[Symbol.iterator] !== 'function'
+			) {
+				failAssertion(
+					`Expected an iterable for toContainEqual, received ${inspectValue(actual)}`,
+					actual,
+					expected,
+					'toContainEqual',
+					message,
+				)
+			}
+			const passed = [...(actual as unknown as Iterable<unknown>)].some((item) =>
+				equals(item, expected),
+			)
+			check(
+				passed,
+				`to contain an item equal to ${inspectValue(expected)}`,
+				expected,
+				'toContainEqual',
+			)
+		},
+
+		toHaveProperty(
+			keyPath: string | number | readonly (string | number)[],
+			...value: [unknown?]
+		): void {
+			let current: unknown = actual
+			let found = true
+			for (const segment of propertyPath(keyPath)) {
+				if (current === null || current === undefined || !(segment in Object(current))) {
+					found = false
+					break
+				}
+				current = (current as Record<string | number, unknown>)[segment]
+			}
+			const withValue = value.length > 0
+			const passed = found && (!withValue || equals(current, value[0]))
+			check(
+				passed,
+				`to have property ${inspectValue(keyPath)}${withValue ? ` equal to ${inspectValue(value[0])}` : ''}${found && withValue ? `, received ${inspectValue(current)}` : ''}`,
+				withValue ? value[0] : keyPath,
+				'toHaveProperty',
+			)
+		},
+
+		toBeCloseTo(expected: number, numDigits = 2): void {
+			if (typeof actual !== 'number') {
+				failAssertion(
+					`Expected a number for toBeCloseTo, received ${typeof actual} (${inspectValue(actual)})`,
+					actual,
+					expected,
+					'toBeCloseTo',
+					message,
+				)
+			}
+			check(
+				isCloseTo(actual, expected, numDigits),
+				`to be close to ${expected} (${numDigits} digits)`,
+				expected,
+				'toBeCloseTo',
+			)
+		},
+
+		toSatisfy(predicate: (value: T) => boolean): void {
+			check(Boolean(predicate(actual)), 'to satisfy the predicate', predicate, 'toSatisfy')
 		},
 
 		toContain(expected: unknown): void {
@@ -337,12 +765,7 @@ function createMatchers<T>(
 				)
 			}
 			const passed =
-				expected instanceof RegExp
-					? (expected.global || expected.sticky
-							? new RegExp(expected.source, expected.flags)
-							: expected
-						).test(actual)
-					: actual.includes(expected)
+				expected instanceof RegExp ? freshRegExp(expected).test(actual) : actual.includes(expected)
 			if (negated ? passed : !passed) {
 				failAssertion(
 					`Expected ${inspectValue(actual)} ${negated ? 'not ' : ''}to match ${inspectValue(expected)}`,
@@ -371,66 +794,85 @@ function createMatchers<T>(
 		},
 
 		toThrow(expected?: string | RegExp | Error | ErrorConstructor): void {
-			if (typeof actual !== 'function') {
-				failAssertion(
-					`Expected a function for toThrow, received ${typeof actual} (${inspectValue(actual)})`,
-					actual,
-					expected,
-					'toThrow',
-					message,
-				)
-			}
-			let threw = false
-			let thrown: unknown
-			try {
-				;(actual as () => unknown)()
-			} catch (err) {
-				threw = true
-				thrown = err
-			}
+			throwsLike(expected)
+		},
 
-			if (!threw) {
-				if (!negated) {
-					failAssertion(
-						expected === undefined
-							? 'Expected function to throw'
-							: `Expected function to throw ${inspectValue(expected)}, but it did not throw`,
-						undefined,
-						expected,
-						'toThrow',
-						message,
-					)
-				}
-				return
-			}
-
-			if (expected === undefined) {
-				if (negated) {
-					failAssertion(
-						`Expected function not to throw, but it threw ${inspectValue(thrown)}`,
-						thrown,
-						undefined,
-						'not toThrow',
-						message,
-					)
-				}
-				return
-			}
-
-			const matched = matchesThrown(thrown, expected)
-			if (negated ? matched : !matched) {
-				failAssertion(
-					negated
-						? `Expected function not to throw matching ${inspectValue(expected)}, but it threw ${inspectValue(thrown)}`
-						: `Expected function to throw matching ${inspectValue(expected)}, but it threw ${inspectValue(thrown)}`,
-					thrown,
-					expected,
-					negated ? 'not toThrow' : 'toThrow',
-					message,
-				)
-			}
+		toThrowError(expected?: string | RegExp | Error | ErrorConstructor): void {
+			throwsLike(expected)
 		},
 	}
+}
+
+let matcherNames: string[] | undefined
+
+/** Every matcher name, `not`, `resolves` and `rejects` aside */
+function getMatcherNames(): string[] {
+	matcherNames ??= Object.keys(createMatchers(undefined, undefined, false)).filter(
+		(name) => name !== 'not' && name !== 'resolves' && name !== 'rejects',
+	)
+	return matcherNames
+}
+
+/**
+ * `.resolves` / `.rejects`: each matcher waits for the promise, then runs on the value
+ * it resolved to (or the reason it rejected with) and returns a promise.
+ */
+function createPromiseMatchers(
+	promise: unknown,
+	message: string | undefined,
+	negated: boolean,
+	mode: 'resolves' | 'rejects',
+): ExpectMatchers<unknown> {
+	const settle = async (): Promise<unknown> => {
+		if (typeof (promise as PromiseLike<unknown> | null)?.then !== 'function') {
+			failAssertion(
+				`Expected a promise for .${mode}, received ${inspectValue(promise)}`,
+				promise,
+				undefined,
+				mode,
+				message,
+			)
+		}
+		let outcome: { resolved: true; value: unknown } | { resolved: false; reason: unknown }
+		try {
+			outcome = { resolved: true, value: await promise }
+		} catch (reason) {
+			outcome = { resolved: false, reason }
+		}
+		if (mode === 'resolves' && !outcome.resolved) {
+			failAssertion(
+				`Expected promise to resolve, but it rejected with ${inspectValue(outcome.reason)}`,
+				outcome.reason,
+				undefined,
+				mode,
+				message,
+			)
+		}
+		if (mode === 'rejects' && outcome.resolved) {
+			failAssertion(
+				`Expected promise to reject, but it resolved with ${inspectValue(outcome.value)}`,
+				outcome.value,
+				undefined,
+				mode,
+				message,
+			)
+		}
+		return outcome.resolved ? outcome.value : outcome.reason
+	}
+
+	const matchers: Record<string, unknown> = {}
+	for (const name of getMatcherNames()) {
+		matchers[name] = async (...args: unknown[]): Promise<void> => {
+			const settled = await settle()
+			const target = createMatchers(settled, message, negated, mode === 'rejects')
+			;(target[name as keyof typeof target] as (...matcherArgs: unknown[]) => void)(...args)
+		}
+	}
+	Object.defineProperty(matchers, 'not', {
+		enumerable: true,
+		get: () => createPromiseMatchers(promise, message, !negated, mode),
+	})
+	return matchers as unknown as ExpectMatchers<unknown>
 }
 
 /**
@@ -438,8 +880,9 @@ function createMatchers<T>(
  * Used automatically on Node.js when no custom `expect` is passed to `createSeederInstance`.
  */
 export function createNodeExpect(): ExpectFn {
-	return <T = unknown>(actual: T, message?: string): ExpectMatchers<T> =>
+	const nodeExpect = <T = unknown>(actual: T, message?: string): ExpectMatchers<T> =>
 		createMatchers(actual, message, false)
+	return Object.assign(nodeExpect, asymmetricMatchers)
 }
 
 let cachedDefaultExpect: ExpectFn | undefined
