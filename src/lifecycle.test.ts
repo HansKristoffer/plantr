@@ -3,14 +3,13 @@ import { join } from 'node:path'
 import { runCli } from './cli.js'
 import { createSeederInstance } from './create-seeder-instance.js'
 import type { FreshRun } from './run-seeders.js'
-import { isSeedingActive, setSeedingActive } from './seeding-state.js'
+import { isSeedingActive } from './seeding-state.js'
 import type { SeederCache } from './step.js'
 
 const quiet = { printResults: false, verbose: false } as const
 
 describe('setup and teardown', () => {
 	beforeEach(() => {
-		setSeedingActive(false)
 		spyOn(console, 'log').mockImplementation(() => {})
 		spyOn(console, 'error').mockImplementation(() => {})
 	})
@@ -168,6 +167,7 @@ describe('setup and teardown', () => {
 
 		await expect(runSeeders([seeder], quiet)).rejects.toThrow('refused')
 		expect(setUp).toBe(false)
+		expect(isSeedingActive()).toBe(false)
 	})
 
 	it('throws a teardown error after a successful run, and keeps the first error when the run already threw', async () => {
@@ -220,7 +220,6 @@ describe('setup and teardown', () => {
 
 describe('cache factory', () => {
 	beforeEach(() => {
-		setSeedingActive(false)
 		spyOn(console, 'log').mockImplementation(() => {})
 		spyOn(console, 'error').mockImplementation(() => {})
 	})
@@ -317,7 +316,6 @@ describe('cache factory', () => {
 
 describe('onFresh', () => {
 	beforeEach(() => {
-		setSeedingActive(false)
 		spyOn(console, 'log').mockImplementation(() => {})
 		spyOn(console, 'error').mockImplementation(() => {})
 	})

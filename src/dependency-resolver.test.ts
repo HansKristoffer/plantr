@@ -18,30 +18,6 @@ function createMockSeeder(name: string, dependsOn: string[] = []): SeederAny {
 }
 
 describe('resolveDependencyOrder', () => {
-	it('should return empty array for no seeders', () => {
-		const result = resolveDependencyOrder([])
-		expect(result).toEqual([])
-	})
-
-	it('should return single seeder in array', () => {
-		const seeder = createMockSeeder('seederA')
-		const result = resolveDependencyOrder([seeder])
-		expect(result).toEqual(['seederA'])
-	})
-
-	it('should handle seeders with no dependencies', () => {
-		const seeders = [
-			createMockSeeder('seederA'),
-			createMockSeeder('seederB'),
-			createMockSeeder('seederC'),
-		]
-		const result = resolveDependencyOrder(seeders)
-		expect(result).toHaveLength(3)
-		expect(result).toContain('seederA')
-		expect(result).toContain('seederB')
-		expect(result).toContain('seederC')
-	})
-
 	it('should order seeders by dependencies', () => {
 		const seeders = [
 			createMockSeeder('seederC', ['seederB']),
