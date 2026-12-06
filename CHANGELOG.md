@@ -1,5 +1,12 @@
 # Changelog
 
+## [2.4.1](https://github.com/HansKristoffer/plantr/compare/v2.4.0...v2.4.1) (2026-12-06)
+
+
+### Bug Fixes
+
+* stop a throwing runSeedersCore hook from hanging parallel runs, and simplify the internals ([#14](https://github.com/HansKristoffer/plantr/issues/14)) ([db55377](https://github.com/HansKristoffer/plantr/commit/db55377cc39ba4db48a8148415eb4977b28016b7))
+
 ## [2.4.0](https://github.com/HansKristoffer/plantr/compare/v2.3.0...v2.4.0) (2026-11-29)
 
 
