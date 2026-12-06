@@ -313,19 +313,26 @@ export async function runSeedersCore<
 		}
 		const waiting = orderedNames.map((_, index) => index)
 		const settled = new Set<string>()
+		// Concurrent runs report a skip as soon as its failed dependency settles, ahead of any
+		// seeder waiting for a slot; sequential ones report it in its place in dependency order
+		const priority = (name: string) =>
+			concurrent && seederMap.get(name)!.dependsOn.some((dep) => failedSeeders.has(dep))
+				? Number.POSITIVE_INFINITY
+				: height.get(name)!
 		await new Promise<void>((resolve, reject) => {
 			let inFlight = 0
 			let stopped = false
+			let failure: { error: unknown } | undefined
 			const schedule = () => {
-				while (!stopped && !interrupted && inFlight < concurrency) {
+				while (!stopped && !interrupted) {
 					let pick = -1
+					let best = -1
 					for (let i = 0; i < waiting.length; i++) {
 						const name = orderedNames[waiting[i]!]!
 						if (!seederMap.get(name)!.dependsOn.every((dep) => settled.has(dep))) continue
-						const best = pick === -1 ? -1 : height.get(orderedNames[waiting[pick]!]!)!
-						if (height.get(name)! > best) pick = i
+						if (priority(name) > best) [pick, best] = [i, priority(name)]
 					}
-					if (pick === -1) break
+					if (pick === -1 || (best !== Number.POSITIVE_INFINITY && inFlight >= concurrency)) break
 					const index = waiting.splice(pick, 1)[0]!
 					const name = orderedNames[index]!
 					const seeder = seederMap.get(name)!
@@ -342,14 +349,24 @@ export async function runSeedersCore<
 						continue
 					}
 					inFlight++
-					executeSeeder(seeder, index).then((ok) => {
-						inFlight--
-						settled.add(name)
-						if (!ok && !continueOnFailure) stopped = true
-						schedule()
-					}, reject)
+					executeSeeder(seeder, index).then(
+						(ok) => {
+							inFlight--
+							settled.add(name)
+							if (!ok && !continueOnFailure) stopped = true
+							schedule()
+						},
+						(error: unknown) => {
+							// A hook of runSeedersCore threw: start nothing more, and reject once
+							// the seeders already running have settled
+							inFlight--
+							stopped = true
+							failure ??= { error }
+							schedule()
+						},
+					)
 				}
-				if (inFlight === 0) resolve()
+				if (inFlight === 0) failure ? reject(failure.error) : resolve()
 			}
 			schedule()
 		})

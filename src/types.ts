@@ -255,8 +255,10 @@ type OutputsOnSuccess<TSeeders extends readonly SeederAny[], TOptions> = [TOptio
 					Pick<SeederOutputs<TSeeders>, Extract<TOnly, keyof SeederOutputs<TSeeders>>> &
 						Partial<SeederOutputs<TSeeders>>
 				>
-		: 'only' extends keyof TOptions
-			? Partial<SeederOutputs<TSeeders>>
+		: TOptions extends { readonly only?: readonly string[] | undefined }
+			? 'only' extends keyof TOptions
+				? Partial<SeederOutputs<TSeeders>>
+				: SeederOutputs<TSeeders>
 			: SeederOutputs<TSeeders>
 
 /** Return value of `runSeeders` with typed `results` and `outputs` */

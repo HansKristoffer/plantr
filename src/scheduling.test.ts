@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, spyOn } from 'bun:test'
 import { join } from 'node:path'
 import { faker as fakerDE } from '@faker-js/faker/locale/de'
-import { createSeederInstance } from '../index.js'
+import { createSeederInstance, runSeedersCore } from '../index.js'
 
 // What runs, in which order, and what a run prints. Every test uses the public API only.
 
@@ -137,4 +137,31 @@ describe('after SIGINT', () => {
 		}
 		expect(stdout.trim().split('\n')).toEqual(['ready', 'teardown connected', 'deferred'])
 	})
+})
+
+it('rejects with a throwing runSeedersCore hook only after running seeders settle, and starts no more', async () => {
+	const events: string[] = []
+	const seeder = (name: string, dependsOn: string[] = []) => ({
+		name,
+		dependsOn,
+		run: async () => {
+			events.push(`start ${name}`)
+			await Bun.sleep(20)
+			events.push(`end ${name}`)
+		},
+	})
+	const run = runSeedersCore(
+		[seeder('slow'), seeder('broken'), seeder('after', ['slow'])],
+		{
+			context: () => ({}),
+			teardown: () => void events.push('teardown'),
+			createSeederScope: ({ name }) => {
+				if (name === 'broken') throw new Error('scope boom')
+				return { run: (fn) => fn() }
+			},
+		},
+		{ concurrency: 2, verbose: false, printResults: false },
+	)
+	await expect(run).rejects.toThrow('scope boom')
+	expect(events).toEqual(['start slow', 'end slow', 'teardown'])
 })

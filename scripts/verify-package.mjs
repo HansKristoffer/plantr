@@ -105,10 +105,29 @@ import { createSeederInstance, expect, faker, isSeedUsageError, SeedTargetError 
 import { isSeedingActive } from 'plantr/state'
 
 // The lazy faker export (createRequire of the locale) and the node:assert/strict expect fallback
+// (bun test runs the fallback against Bun's node:assert; these run it against Node's)
 expect(faker.person.fullName().length).toBeGreaterThan(0)
+expect({ a: 1, b: undefined }).toEqual({ a: 1 })
+expect({ a: 1, b: undefined }).not.toStrictEqual({ a: 1 })
+expect('plantr-node').toContain('node')
+expect([1, 2, 3]).toHaveLength(3)
+expect('abc123').toMatch(/\\d+$/)
+expect(10).toBeGreaterThanOrEqual(10)
+expect(5).toBeLessThan(10)
+expect(null).toBeNull()
+expect(undefined).toBeUndefined()
+expect(0).toBeFalsy()
+expect(() => { throw new TypeError('node boom') }).toThrow(TypeError)
+expect(() => 'ok').not.toThrow()
+expect({ id: 'o1', total: 1450.004, lines: [{ sku: 'a', qty: 2 }] }).toMatchObject({ lines: [{ sku: 'a' }] })
 expect({ id: 'o1', at: new Date() }).toEqual({ id: expect.any(String), at: expect.any(Date) })
+expect(['x', 'y']).toEqual(expect.arrayContaining(['y']))
+expect({ a: { b: [1] } }).toHaveProperty('a.b[0]', 1)
+expect(0.1 + 0.2).toBeCloseTo(0.3, 5)
 assert.throws(() => expect({ id: 1 }).toEqual({ id: expect.any(String) }), /Any<String>/)
 await expect(Promise.reject(new Error('already exists'))).rejects.toThrow(/already/)
+await expect(Promise.resolve({ ok: true })).resolves.toMatchObject({ ok: true })
+await assert.rejects(expect(Promise.resolve(1)).rejects.toThrow(), /Expected promise to reject/)
 
 // A parallel run with a cache, fakerSeed and a target: AsyncLocalStorage scopes on Node,
 // and the flag from the separately bundled plantr/state

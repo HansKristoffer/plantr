@@ -50,7 +50,7 @@ describe('fakerSeedScope', () => {
 		expect(new Set(Object.values(ran.outputs.people)).size).toBe(3)
 	})
 
-	it("'seeder' (the default) keeps 2.2 behaviour: a cached step shifts later draws", async () => {
+	it("'seeder' (the default): a cached step shifts later draws", async () => {
 		for (const scope of [undefined, 'seeder'] as const) {
 			const { seeder, runSeeders } = buildInstance(scope)
 			const ran = await runSeeders([seeder], quiet)

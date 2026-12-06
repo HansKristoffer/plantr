@@ -129,7 +129,8 @@ function normalizeForEqual(value: unknown, seen = new WeakMap<object, unknown>()
 		const normalized = emptyLike(value)
 		seen.set(value, normalized)
 		for (const key of ownEnumerableKeys(value)) {
-			if (value[key] !== undefined) normalized[key] = normalizeForEqual(value[key], seen)
+			const entry = value[key]
+			if (entry !== undefined) normalized[key] = normalizeForEqual(entry, seen)
 		}
 		return normalized
 	}

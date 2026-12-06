@@ -7,7 +7,12 @@ The user guide and API reference is [readme.md](readme.md); it ships on npm. Kee
 ## Working here
 
 - `bun install`, then `bun run lint` (tsgo typecheck + biome), `bun test`, `bun run build`, `bun run verify:package`. CI runs the same four.
-- Tests sit next to the code as `src/*.test.ts` and go through the public API (`createSeederInstance`, `runSeeders`) where they can. `src/scheduling.test.ts` pins run order and output, `src/lifecycle.test.ts` setup/teardown/signals, `src/types.test.ts` compile-time behaviour (checked by `lint`). `src/expect.test.ts` calls the Node fallback directly, because on Bun the public `expect` is `bun:test`'s.
+- Tests sit next to the code as `src/*.test.ts` and go through the public API (`createSeederInstance`, `runSeeders`) where they can, with two exceptions: CLI tests call `runCli` (which `runSeedersCli` wraps with `process.exit`), and `src/expect.test.ts` calls the Node fallback directly, because on Bun the public `expect` is `bun:test`'s.
+  - `integration.test.ts`: instance config, context, concurrency, validation, target guard, `only`/`fresh`, the CLI.
+  - `scheduling.test.ts`: run order, failure modes at concurrency 1 and 4, sequential output, nothing new after a signal.
+  - `lifecycle.test.ts`: setup/teardown/deferred cleanups, the cache factory, `onFresh`, signals.
+  - `faker-scope.test.ts`: `fakerSeed` and `fakerSeedScope` determinism. `step.test.ts`: the step cache rules.
+  - `types.test.ts`: compile-time behaviour (checked by `lint`, not by running).
 - `verify:package` packs the tarball, then on Node.js runs a smoke test of what only Node or the built files can show (createRequire, the assert fallback, AsyncLocalStorage, signals) and type-checks a consumer with and without `@types/bun`. Plain-JS behaviour belongs in `bun test`, not there.
 - Use explicit `.js` extensions on relative imports/exports so emitted `dist/*.d.ts` declarations resolve under both `bundler` and `NodeNext` `moduleResolution`.
 - A new entry point is a root `*.ts` file plus an `exports` entry, a `files` entry and a `build:js` entry; `verify:package` fails until the packed tarball has it.
@@ -22,7 +27,7 @@ plantr/
 ├── state.ts                       # `plantr/state`: isSeedingActive without faker or bun:test
 └── src/
     ├── types.ts                   # Type definitions (BaseSeederContext, RunSeedersOptions, ...)
-    ├── create-seeder-instance.ts  # Factory: per run builds the step runner, faker scopes and context
+    ├── create-seeder-instance.ts  # Factory: per run builds the step runner, context and faker (seeding, per-seeder/per-step isolation)
     ├── run-seeders.ts             # runSeedersCore: validation, lifecycle, the scheduler, cleanup
     ├── cli.ts                     # runSeedersCli argument parsing (node:util parseArgs, strict), list, dry run
     ├── target.ts                  # Target guard: describeTarget, SeedTargetError
@@ -41,7 +46,7 @@ plantr/
 
 Run order inside `runSeeders`: validate the registry and options (throws) → target guard (throws) → seeding flag on (ref-counted), signal listener on → `onBeforeAll` → `setup` → cache factory → `onFresh` → `cache.getAll()` preload → context factory(resources) → seeders → results → cleanup: `cache.setMany()` flush, `onAfterAll(ctx)`, `teardown(resources)`, deferred cleanups (each runs if the step it undoes completed; SIGINT/SIGTERM runs the same cleanup, then exits) → signal listener off, flag off.
 
-One scheduler runs every seeder: it starts the ready seeder (all dependencies settled) with the longest chain of dependents, earliest in dependency order on a tie. At `concurrency: 1` every chain counts as 0, so seeders run in dependency order and print under numbered headers.
+Faker seeding and isolation live entirely in `create-seeder-instance.ts`; `runSeedersCore` only tells it whether a seeder runs concurrently. One scheduler runs every seeder: it starts the ready seeder (all dependencies settled) with the longest chain of dependents, earliest in dependency order on a tie. At `concurrency: 1` every chain counts as 0, so seeders run in dependency order and print under numbered headers.
 
 Step caches hold rows written by plantr 1.x as bare values in consumer databases (see `step.ts`); reading them as hits is what keeps those steps from running twice.
 

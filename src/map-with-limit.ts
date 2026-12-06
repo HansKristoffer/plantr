@@ -49,5 +49,5 @@ export async function mapWithLimit<Item, Result>(
 
 /** Whether `value` is a positive integer or `Infinity`: a limit on calls or seeders in flight */
 export function isLimit(value: number): boolean {
-	return value === Number.POSITIVE_INFINITY || (Number.isInteger(value) && value >= 1)
+	return !(Number.isNaN(value) || value < 1 || (Number.isFinite(value) && !Number.isInteger(value)))
 }

@@ -312,8 +312,9 @@ export type SeederInstance<TContext extends object = BaseSeederContext> = {
 
 type FakerConstructor = new (options: { locale: Faker['rawDefinitions'] }) => Faker
 
-/** A new Faker with the locale of `faker`, so it draws its own sequence */
+/** A new Faker with the locale of `faker`, so it draws its own sequence (a stand-in that is not a Faker is shared) */
 function cloneFaker(faker: Faker): Faker {
+	if (!faker.rawDefinitions) return faker
 	return new (faker.constructor as FakerConstructor)({ locale: faker.rawDefinitions })
 }
 
@@ -439,7 +440,9 @@ export function createSeederInstance<
 				onBeforeAll: config?.onBeforeAll,
 				onAfterAll: config?.onAfterAll,
 			},
-			{ ...options, concurrency: options?.concurrency ?? defaultConcurrency },
+			defaultConcurrency !== undefined && options?.concurrency === undefined
+				? { ...options, concurrency: defaultConcurrency }
+				: (options ?? {}),
 		)
 	}
 
