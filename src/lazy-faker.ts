@@ -1,5 +1,6 @@
 import { createRequire } from 'node:module'
 import type { Faker } from '@faker-js/faker'
+import { lazyProxy } from './lazy-proxy.js'
 
 let loadedFaker: Faker | undefined
 
@@ -8,11 +9,8 @@ let loadedFaker: Faker | undefined
  * Defers the ~35ms locale initialization cost until a seeder actually uses `faker`.
  */
 export function getDefaultFaker(): Faker {
-	if (!loadedFaker) {
-		const req = createRequire(import.meta.url)
-		const mod = req('@faker-js/faker/locale/en') as { faker: Faker }
-		loadedFaker = mod.faker
-	}
+	loadedFaker ??= (createRequire(import.meta.url)('@faker-js/faker/locale/en') as { faker: Faker })
+		.faker
 	return loadedFaker
 }
 
@@ -20,27 +18,4 @@ export function getDefaultFaker(): Faker {
  * Lazy proxy for the default English Faker instance.
  * Importing `plantr` does not pay the faker load cost until a property is accessed.
  */
-export const lazyFaker: Faker = new Proxy({} as Faker, {
-	get(_target, prop) {
-		const instance = getDefaultFaker()
-		const value = Reflect.get(instance, prop, instance)
-		return typeof value === 'function' && prop !== 'constructor' ? value.bind(instance) : value
-	},
-	set(_target, prop, value) {
-		const instance = getDefaultFaker()
-		return Reflect.set(instance, prop, value, instance)
-	},
-	has(_target, prop) {
-		return Reflect.has(getDefaultFaker(), prop)
-	},
-	ownKeys() {
-		return Reflect.ownKeys(getDefaultFaker())
-	},
-	getOwnPropertyDescriptor(_target, prop) {
-		const desc = Reflect.getOwnPropertyDescriptor(getDefaultFaker(), prop)
-		return desc ? { ...desc, configurable: true } : undefined
-	},
-	getPrototypeOf() {
-		return Reflect.getPrototypeOf(getDefaultFaker())
-	},
-})
+export const lazyFaker: Faker = lazyProxy(getDefaultFaker)

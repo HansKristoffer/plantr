@@ -51,9 +51,7 @@ export type SeederName<T> = T extends Seeder<any, infer N, any, any> ? N : never
 export type SeederDeps<T> = T extends Seeder<any, any, any, infer D> ? D : never
 
 /** Build a typed deps object from an array of seeder dependencies */
-export type DepsFromSeeders<T extends readonly SeederAny[]> = Prettify<{
-	[K in T[number] as SeederName<K>]: SeederOutput<K>
-}>
+export type DepsFromSeeders<T extends readonly SeederAny[]> = SeederOutputs<T>
 
 /** Map of seeder name -> output type for a collection of seeders */
 export type SeederOutputs<TSeeders extends readonly SeederAny[]> = Prettify<{
@@ -257,10 +255,8 @@ type OutputsOnSuccess<TSeeders extends readonly SeederAny[], TOptions> = [TOptio
 					Pick<SeederOutputs<TSeeders>, Extract<TOnly, keyof SeederOutputs<TSeeders>>> &
 						Partial<SeederOutputs<TSeeders>>
 				>
-		: TOptions extends { readonly only?: readonly string[] | undefined }
-			? 'only' extends keyof TOptions
-				? Partial<SeederOutputs<TSeeders>>
-				: SeederOutputs<TSeeders>
+		: 'only' extends keyof TOptions
+			? Partial<SeederOutputs<TSeeders>>
 			: SeederOutputs<TSeeders>
 
 /** Return value of `runSeeders` with typed `results` and `outputs` */

@@ -4,6 +4,7 @@ import { type RunSeedersCliOptions, runCli } from './cli.js'
 import { createDefineSeeder } from './define-seeder.js'
 import { type AnyExpectFn, type ExpectFn, getDefaultExpect } from './expect.js'
 import { getDefaultFaker, lazyFaker } from './lazy-faker.js'
+import { lazyProxy } from './lazy-proxy.js'
 import { type FreshRun, runSeedersCore, type SetupHelpers } from './run-seeders.js'
 import { isSeedingActive } from './seeding-state.js'
 import { createStepRunner, type SeederCache, type StepRunner } from './step.js'
@@ -320,6 +321,12 @@ function cloneFaker(baseFaker: Faker): Faker {
 	return baseFaker
 }
 
+type FakerSlot = {
+	name: string
+	isolated: boolean
+	instance?: Faker
+}
+
 /**
  * Create a seeder instance with an optional custom context.
  *
@@ -340,12 +347,6 @@ function cloneFaker(baseFaker: Faker): Faker {
  * })
  * ```
  */
-type FakerSlot = {
-	name: string
-	isolated: boolean
-	instance?: Faker
-}
-
 export function createSeederInstance<
 	TExtra extends object = Record<never, never>,
 	TExpect extends AnyExpectFn | undefined = ExpectFn,
@@ -379,45 +380,17 @@ export function createSeederInstance<
 		const resolveActiveFaker = (): Faker => {
 			const slot = fakerStorage.getStore()
 			if (!slot) return resolveBaseFaker()
-			if (slot.instance) return slot.instance
-			const base = resolveBaseFaker()
-			if (!slot.isolated) {
-				slot.instance = base
-				return base
+			if (!slot.instance) {
+				slot.instance = slot.isolated ? cloneFaker(resolveBaseFaker()) : resolveBaseFaker()
+				if (slot.isolated && fakerSeed !== undefined) {
+					slot.instance.seed(fakerSeed + hashName(slot.name))
+				}
 			}
-			const cloned = cloneFaker(base)
-			if (fakerSeed !== undefined) {
-				cloned.seed(fakerSeed + hashName(slot.name))
-			}
-			slot.instance = cloned
-			return cloned
+			return slot.instance
 		}
 
 		// Lazy proxy: neither loads faker nor clones per-seeder Faker until a seeder accesses ctx.faker
-		const scopedFaker: Faker = new Proxy({} as Faker, {
-			get(_target, prop) {
-				const active = resolveActiveFaker()
-				const value = Reflect.get(active, prop, active)
-				return typeof value === 'function' && prop !== 'constructor' ? value.bind(active) : value
-			},
-			set(_target, prop, value) {
-				const active = resolveActiveFaker()
-				return Reflect.set(active, prop, value, active)
-			},
-			has(_target, prop) {
-				return Reflect.has(resolveActiveFaker(), prop)
-			},
-			ownKeys() {
-				return Reflect.ownKeys(resolveActiveFaker())
-			},
-			getOwnPropertyDescriptor(_target, prop) {
-				const desc = Reflect.getOwnPropertyDescriptor(resolveActiveFaker(), prop)
-				return desc ? { ...desc, configurable: true } : undefined
-			},
-			getPrototypeOf() {
-				return Reflect.getPrototypeOf(resolveActiveFaker())
-			},
-		})
+		const scopedFaker = lazyProxy(resolveActiveFaker)
 
 		const mergedOptions: RunSeedersOptions =
 			defaultConcurrency !== undefined && options?.concurrency === undefined
