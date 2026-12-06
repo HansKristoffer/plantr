@@ -24,7 +24,7 @@ import type {
 	SeederResultFor,
 } from './types.js'
 
-/** Per-seeder scope handle returned by `InternalSeederConfig.runSeederScope` */
+/** Per-seeder scope handle returned by `InternalSeederConfig.createSeederScope` */
 export type SeederScopeHandle = {
 	record?: StepRecord | undefined
 	run: <T>(fn: () => Promise<T>) => Promise<T>
@@ -374,16 +374,8 @@ export async function runSeedersCore<
 	}
 	if (bodyError) throw bodyError.error
 
-	const hasFailure = results.some((r) => r.status === 'failed')
-	if (hasFailure) {
-		return {
-			success: false,
-			results: results as SeederResultFor<TSeeders>[],
-			outputs: outputs as Partial<Record<string, unknown>>,
-		} as RunSeedersResult<TSeeders, TOptions>
-	}
 	return {
-		success: true,
+		success: !results.some((r) => r.status === 'failed'),
 		results: results as SeederResultFor<TSeeders>[],
 		outputs,
 	} as RunSeedersResult<TSeeders, TOptions>

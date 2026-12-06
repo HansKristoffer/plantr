@@ -1,7 +1,12 @@
 import { inspect as nodeInspect } from 'node:util'
 import { isSeedUsageError } from './errors.js'
 import type { TargetDescription } from './target.js'
-import type { SeederResult } from './types.js'
+import type {
+	CompletedSeederResult,
+	FailedSeederResult,
+	SeederResult,
+	SeederStatus,
+} from './types.js'
 
 type BunInspectGlobal = {
 	Bun?: {
@@ -75,6 +80,13 @@ export function formatDuration(ms: number): string {
 	return `${(ms / 60000).toFixed(1)}m`
 }
 
+const statusLabels: Record<SeederStatus, [label: string, color: ColorName]> = {
+	completed: ['✓ Done', 'green'],
+	failed: ['✗ Failed', 'red'],
+	skipped: ['⊘ Skipped', 'yellow'],
+	pending: ['○ Pending', 'gray'],
+}
+
 /**
  * Print a formatted table of seeder results
  */
@@ -84,68 +96,29 @@ export function printResultsTable(results: readonly SeederResult[]): void {
 		return
 	}
 
-	const nameHeader = 'Seeder'
-	const statusHeader = 'Status'
-	const durationHeader = 'Duration'
-
-	const maxNameLen = Math.max(nameHeader.length, ...results.map((r) => r.name.length))
-	const maxStatusLen = Math.max(
-		statusHeader.length,
-		10, // "⊘ Skipped" / "○ Pending" fit with padding
+	const durations = results.map((r) => ('durationMs' in r ? formatDuration(r.durationMs) : '-'))
+	const widths = [
+		Math.max('Seeder'.length, ...results.map((r) => r.name.length)),
+		10, // fits "⊘ Skipped" and "○ Pending" with padding
+		Math.max('Duration'.length, ...durations.map((d) => d.length)),
+	]
+	const border = (left: string, middle: string, right: string) =>
+		`${left}${widths.map((w) => '─'.repeat(w + 2)).join(middle)}${right}`
+	const header = ['Seeder', 'Status', 'Duration'].map((text, i) =>
+		colorize(text.padEnd(widths[i]!), 'white', 'bold'),
 	)
-	const maxDurationLen = Math.max(
-		durationHeader.length,
-		...results.map((r) => {
-			if (r.status === 'completed' || r.status === 'failed') {
-				return formatDuration(r.durationMs).length
-			}
-			return 1 // "-"
-		}),
-	)
-
-	const topBorder = `┌${'─'.repeat(maxNameLen + 2)}┬${'─'.repeat(maxStatusLen + 2)}┬${'─'.repeat(maxDurationLen + 2)}┐`
-	const divider = `├${'─'.repeat(maxNameLen + 2)}┼${'─'.repeat(maxStatusLen + 2)}┼${'─'.repeat(maxDurationLen + 2)}┤`
-	const bottomBorder = `└${'─'.repeat(maxNameLen + 2)}┴${'─'.repeat(maxStatusLen + 2)}┴${'─'.repeat(maxDurationLen + 2)}┘`
 
 	console.log('')
-	console.log(topBorder)
-	console.log(
-		`│ ${colorize(nameHeader.padEnd(maxNameLen), 'white', 'bold')} │ ${colorize(statusHeader.padEnd(maxStatusLen), 'white', 'bold')} │ ${colorize(durationHeader.padEnd(maxDurationLen), 'white', 'bold')} │`,
-	)
-	console.log(divider)
-
-	for (const result of results) {
-		let statusDisplay: string
-		let statusColor: ColorName
-		let duration = '-'
-
-		switch (result.status) {
-			case 'completed':
-				statusDisplay = '✓ Done'
-				statusColor = 'green'
-				duration = formatDuration(result.durationMs)
-				break
-			case 'failed':
-				statusDisplay = '✗ Failed'
-				statusColor = 'red'
-				duration = formatDuration(result.durationMs)
-				break
-			case 'skipped':
-				statusDisplay = '⊘ Skipped'
-				statusColor = 'yellow'
-				break
-			case 'pending':
-				statusDisplay = '○ Pending'
-				statusColor = 'gray'
-				break
-		}
-
+	console.log(border('┌', '┬', '┐'))
+	console.log(`│ ${header.join(' │ ')} │`)
+	console.log(border('├', '┼', '┤'))
+	results.forEach((result, i) => {
+		const [label, color] = statusLabels[result.status]
 		console.log(
-			`│ ${result.name.padEnd(maxNameLen)} │ ${colorize(statusDisplay.padEnd(maxStatusLen), statusColor)} │ ${colorize(duration.padEnd(maxDurationLen), 'dim')} │`,
+			`│ ${result.name.padEnd(widths[0]!)} │ ${colorize(label.padEnd(widths[1]!), color)} │ ${colorize(durations[i]!.padEnd(widths[2]!), 'dim')} │`,
 		)
-	}
-
-	console.log(bottomBorder)
+	})
+	console.log(border('└', '┴', '┘'))
 	console.log('')
 }
 
@@ -234,10 +207,9 @@ export function printSeederDone(
 	success: boolean,
 	concurrent: boolean,
 ): void {
-	const status = success
-		? colorize(`✓ Completed in ${formatDuration(durationMs)}`, 'green')
-		: colorize(`✗ Failed after ${formatDuration(durationMs)}`, 'red')
-	printSeederStatus(name, status, concurrent)
+	const duration = formatDuration(durationMs)
+	if (success) printSeederStatus(name, `✓ Completed in ${duration}`, 'green', concurrent)
+	else printSeederStatus(name, `✗ Failed after ${duration}`, 'red', concurrent)
 }
 
 /** Print that a seeder is skipped because dependencies failed */
@@ -246,15 +218,20 @@ export function printSeederSkipped(
 	failedDeps: readonly string[],
 	concurrent: boolean,
 ): void {
-	const status = colorize(`⊘ Skipped (depends on failed: ${failedDeps.join(', ')})`, 'yellow')
-	printSeederStatus(name, status, concurrent)
+	const status = `⊘ Skipped (depends on failed: ${failedDeps.join(', ')})`
+	printSeederStatus(name, status, 'yellow', concurrent)
 }
 
-function printSeederStatus(name: string, status: string, concurrent: boolean): void {
+function printSeederStatus(
+	name: string,
+	status: string,
+	color: ColorName,
+	concurrent: boolean,
+): void {
 	if (concurrent) {
-		console.log(`  ${colorize(`[${name}]`, 'cyan', 'bold')} ${status}`)
+		console.log(`  ${colorize(`[${name}]`, 'cyan', 'bold')} ${colorize(status, color)}`)
 	} else {
-		console.log(`\n    ${status}\n`)
+		console.log(`\n${colorize(`    ${status}`, color)}\n`)
 	}
 }
 
@@ -283,44 +260,25 @@ export function printBanner(
  */
 export function printSummary(
 	results: readonly SeederResult[],
-	totalDurationMs?: number,
-	concurrency = 1,
+	totalDurationMs: number,
+	concurrency: number,
 ): void {
-	let completed = 0
-	let failed = 0
-	let skipped = 0
-	let pending = 0
-	let cachedCount = 0
-	let totalWorkMs = 0
+	const count = (status: SeederStatus) => results.filter((r) => r.status === status).length
+	const [completed, failed, skipped, pending] = [
+		count('completed'),
+		count('failed'),
+		count('skipped'),
+		count('pending'),
+	]
+	const ran = results.filter(
+		(r): r is CompletedSeederResult | FailedSeederResult => 'durationMs' in r,
+	)
+	const cachedCount = ran.reduce((sum, r) => sum + r.cachedSteps.length, 0)
+	const totalWorkMs = ran.reduce((sum, r) => sum + r.durationMs, 0)
 
-	for (const r of results) {
-		switch (r.status) {
-			case 'completed':
-				completed++
-				cachedCount += r.cachedSteps.length
-				totalWorkMs += r.durationMs
-				break
-			case 'failed':
-				failed++
-				cachedCount += r.cachedSteps.length
-				totalWorkMs += r.durationMs
-				break
-			case 'skipped':
-				skipped++
-				break
-			case 'pending':
-				pending++
-				break
-		}
-	}
-
-	const durationSuffix =
-		totalDurationMs !== undefined ? ` in ${formatDuration(totalDurationMs)}` : ''
+	const durationSuffix = ` in ${formatDuration(totalDurationMs)}`
 	const speedupSuffix =
-		concurrency > 1 &&
-		totalDurationMs !== undefined &&
-		totalDurationMs > 0 &&
-		totalWorkMs > totalDurationMs * 1.1
+		concurrency > 1 && totalDurationMs > 0 && totalWorkMs > totalDurationMs * 1.1
 			? ` ${colorize(`(${formatDuration(totalWorkMs)} work, ${(totalWorkMs / totalDurationMs).toFixed(1)}× faster)`, 'dim')}`
 			: ''
 	const cacheSuffix =
