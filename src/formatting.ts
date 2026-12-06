@@ -1,5 +1,6 @@
 import { inspect as nodeInspect } from 'node:util'
 import { isSeedUsageError } from './errors.js'
+import type { TargetDescription } from './target.js'
 import type { SeederResult } from './types.js'
 
 type BunInspectGlobal = {
@@ -224,72 +225,57 @@ export function printSeederHeader(
 }
 
 /**
- * Print completion status after a seeder runs (sequential mode)
+ * Print how a seeder ended. Concurrent seeders print one line tagged with the seeder's
+ * name, since their output interleaves; a sequential one prints under its header.
  */
-export function printSeederComplete(durationMs: number, success: boolean): void {
-	console.log('')
-	if (success) {
-		console.log(colorize(`    ✓ Completed in ${formatDuration(durationMs)}`, 'green'))
-	} else {
-		console.log(colorize(`    ✗ Failed after ${formatDuration(durationMs)}`, 'red'))
-	}
-	console.log('')
-}
-
-/**
- * Print compact prefixed completion status (concurrent mode)
- */
-export function printConcurrentComplete(
-	seederName: string,
+export function printSeederDone(
+	name: string,
 	durationMs: number,
 	success: boolean,
+	concurrent: boolean,
 ): void {
-	const tag = colorize(`[${seederName}]`, 'cyan', 'bold')
-	if (success) {
-		console.log(`  ${tag} ${colorize(`✓ Completed in ${formatDuration(durationMs)}`, 'green')}`)
+	const status = success
+		? colorize(`✓ Completed in ${formatDuration(durationMs)}`, 'green')
+		: colorize(`✗ Failed after ${formatDuration(durationMs)}`, 'red')
+	printSeederStatus(name, status, concurrent)
+}
+
+/** Print that a seeder is skipped because dependencies failed */
+export function printSeederSkipped(
+	name: string,
+	failedDeps: readonly string[],
+	concurrent: boolean,
+): void {
+	const status = colorize(`⊘ Skipped (depends on failed: ${failedDeps.join(', ')})`, 'yellow')
+	printSeederStatus(name, status, concurrent)
+}
+
+function printSeederStatus(name: string, status: string, concurrent: boolean): void {
+	if (concurrent) {
+		console.log(`  ${colorize(`[${name}]`, 'cyan', 'bold')} ${status}`)
 	} else {
-		console.log(`  ${tag} ${colorize(`✗ Failed after ${formatDuration(durationMs)}`, 'red')}`)
+		console.log(`\n    ${status}\n`)
 	}
 }
 
-/**
- * Print compact prefixed skip status (concurrent mode)
- */
-export function printConcurrentSkipped(seederName: string, failedDeps: readonly string[]): void {
-	const tag = colorize(`[${seederName}]`, 'cyan', 'bold')
-	console.log(
-		`  ${tag} ${colorize(`⊘ Skipped (depends on failed: ${failedDeps.join(', ')})`, 'yellow')}`,
-	)
-}
-
-/**
- * Print the initial banner when seeding starts
- */
-export function printStartBanner(options?: {
-	name?: string | undefined
-	count?: number | undefined
-	target?: { label: string; local: boolean } | undefined
-	concurrency?: number | undefined
-}): void {
-	const name = options?.name ?? 'Seeders'
-	const countText =
-		options?.count !== undefined
-			? ` ${colorize(`(${options.count} ${options.count === 1 ? 'seeder' : 'seeders'}${options.concurrency && options.concurrency > 1 ? `, concurrency: ${options.concurrency === Number.POSITIVE_INFINITY ? '∞' : options.concurrency}` : ''})`, 'dim')}`
+/** Print the banner a run or a dry run starts with: what runs, how many, and on which target */
+export function printBanner(
+	title: string,
+	count: number,
+	concurrency: number,
+	target: TargetDescription | undefined,
+	remoteNote: string,
+): void {
+	const parallel =
+		concurrency > 1
+			? `, concurrency: ${concurrency === Number.POSITIVE_INFINITY ? '∞' : concurrency}`
 			: ''
-	const target = options?.target
-	const targetText = target
-		? ` ${colorize(`→ ${target.label}`, 'dim')}${target.local ? '' : ` ${colorize('(remote, allowed)', 'yellow')}`}`
+	const where = target
+		? ` ${colorize(`→ ${target.label}`, 'dim')}${target.local ? '' : ` ${colorize(remoteNote, 'yellow')}`}`
 		: ''
-	console.log(`\n${colorize(`🌱 Running ${name}`, 'cyan', 'bold')}${countText}${targetText}\n`)
-}
-
-/**
- * Print message when a seeder is skipped due to failed dependencies
- */
-export function printSeederSkipped(failedDeps: readonly string[]): void {
-	console.log('')
-	console.log(colorize(`    ⊘ Skipped (depends on failed: ${failedDeps.join(', ')})`, 'yellow'))
-	console.log('')
+	console.log(
+		`\n${colorize(`🌱 ${title}`, 'cyan', 'bold')} ${colorize(`(${count} ${count === 1 ? 'seeder' : 'seeders'}${parallel})`, 'dim')}${where}\n`,
+	)
 }
 
 /**

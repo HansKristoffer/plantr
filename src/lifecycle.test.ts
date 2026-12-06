@@ -364,7 +364,6 @@ describe('onFresh', () => {
 		const seeders = [user, post, other] as const
 		const cli = (...argv: string[]) =>
 			runCli(seeders, (s, opts) => instance.runSeeders(s as typeof seeders, opts as never), {
-				name: 'Test',
 				argv,
 			})
 		return { events, freshRuns, instance, seeders, cli }

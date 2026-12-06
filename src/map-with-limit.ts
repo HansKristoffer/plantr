@@ -21,7 +21,7 @@ export async function mapWithLimit<Item, Result>(
 	limit: number,
 	fn: (item: Item, index: number) => MaybePromise<Result>,
 ): Promise<Result[]> {
-	if (Number.isNaN(limit) || limit < 1 || (Number.isFinite(limit) && !Number.isInteger(limit))) {
+	if (!isLimit(limit)) {
 		throw new RangeError(
 			`Invalid limit (${String(limit)}): expected a positive integer or Infinity`,
 		)
@@ -45,4 +45,9 @@ export async function mapWithLimit<Item, Result>(
 
 	if (failure) throw failure.error
 	return results
+}
+
+/** Whether `value` is a positive integer or `Infinity`: a limit on calls or seeders in flight */
+export function isLimit(value: number): boolean {
+	return value === Number.POSITIVE_INFINITY || (Number.isInteger(value) && value >= 1)
 }

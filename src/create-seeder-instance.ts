@@ -497,7 +497,6 @@ export function createSeederInstance<
 			(s, opts) =>
 				runInternal(s as readonly Seeder<TContext, string, unknown, string>[], opts, bannerName),
 			{
-				name: bannerName,
 				argv: options?.argv ?? process.argv.slice(2),
 				target: config?.target,
 				defaultConcurrency,
