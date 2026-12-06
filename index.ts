@@ -77,14 +77,11 @@ export type {
 	InternalSeederConfig,
 	SeederScopeHandle,
 	SetupHelpers,
-	TargetDescription,
 } from './src/run-seeders.js'
-export { describeTarget, runSeedersCore, SeedTargetError } from './src/run-seeders.js'
-
+export { runSeedersCore } from './src/run-seeders.js'
 // Seeding state. Runtime code (job queues, mailers) should import it from 'plantr/state',
 // which does not load faker or bun:test.
 export { isSeedingActive } from './src/seeding-state.js'
-
 // Step types and cache
 export type {
 	CacheEntry,
@@ -99,6 +96,8 @@ export type {
 	StepScope,
 } from './src/step.js'
 export { createStepRunner } from './src/step.js'
+export type { TargetDescription } from './src/target.js'
+export { describeTarget, SeedTargetError } from './src/target.js'
 
 // Types
 export type {

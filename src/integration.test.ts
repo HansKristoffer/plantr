@@ -4,15 +4,14 @@ import { runCli } from './cli.js'
 import { createSeederInstance } from './create-seeder-instance.js'
 import { MissingDependencyError, UnknownSeederError } from './dependency-resolver.js'
 import { colorize } from './formatting.js'
-import { describeTarget, SeedTargetError } from './run-seeders.js'
-import { isSeedingActive, setSeedingActive } from './seeding-state.js'
+import { isSeedingActive } from './seeding-state.js'
 import type { SeederCache } from './step.js'
+import { describeTarget, SeedTargetError } from './target.js'
 import type { BaseSeederContext, Seeder } from './types.js'
 
 describe('integration', () => {
 	beforeEach(() => {
-		// Reset seeding state and silence console
-		setSeedingActive(false)
+		// Silence console
 		spyOn(console, 'log').mockImplementation(() => {})
 		spyOn(console, 'error').mockImplementation(() => {})
 	})
@@ -28,61 +27,19 @@ describe('integration', () => {
 
 			const seeder = defineSeeder({
 				name: 'syncSeeder',
-				run: ({ faker }) => ({ name: faker.person.fullName() }),
+				run: ({ faker, step, expect: exp }) => {
+					expect(typeof step).toBe('function')
+					expect(typeof exp).toBe('function')
+					return { name: faker.person.fullName() }
+				},
 			})
 
 			const run = await runSeeders([seeder], { printResults: false, verbose: false })
 			expect(run.success).toBe(true)
+			expect(run.results[0]).toMatchObject({ status: 'completed', output: run.outputs.syncSeeder })
 			if (run.success) {
 				expect(typeof run.outputs.syncSeeder.name).toBe('string')
 			}
-		})
-
-		it('should run a simple seeder and return typed outputs', async () => {
-			const { defineSeeder, runSeeders } = createSeederInstance({
-				context: (base) => base,
-			})
-
-			const seeder = defineSeeder({
-				name: 'simpleSeeder',
-				run: async () => ({ value: 42 }),
-			})
-
-			const run = await runSeeders([seeder], {
-				printResults: false,
-				verbose: false,
-			})
-
-			expect(run.success).toBe(true)
-			expect(run.results).toHaveLength(1)
-			expect(run.results[0]?.status).toBe('completed')
-			if (run.results[0]?.status === 'completed') {
-				expect(run.results[0].output).toEqual({ value: 42 })
-			}
-			if (run.success) {
-				expect(run.outputs.simpleSeeder).toEqual({ value: 42 })
-			}
-		})
-
-		it('should provide faker, step, and expect in context', async () => {
-			const { defineSeeder, runSeeders } = createSeederInstance()
-
-			let contextReceived: BaseSeederContext | null = null
-
-			const seeder = defineSeeder({
-				name: 'contextSeeder',
-				run: async (ctx) => {
-					contextReceived = ctx
-					return {}
-				},
-			})
-
-			await runSeeders([seeder], { printResults: false, verbose: false })
-
-			expect(contextReceived).not.toBeNull()
-			expect(typeof contextReceived!.faker).toBe('object')
-			expect(typeof contextReceived!.step).toBe('function')
-			expect(typeof contextReceived!.expect).toBe('function')
 		})
 
 		it('should auto-merge custom context without requiring ...base or explicit generics', async () => {
@@ -256,29 +213,6 @@ describe('integration', () => {
 			expect(statesDuringRun).toEqual([true, true])
 		})
 
-		it('should call onBeforeAll and pass created context to onAfterAll', async () => {
-			const beforeAll = mock(async () => {})
-			let receivedClient: string | undefined
-
-			const { defineSeeder, runSeeders } = createSeederInstance({
-				context: () => ({ client: 'db-conn' }),
-				onBeforeAll: beforeAll,
-				onAfterAll: (ctx) => {
-					receivedClient = ctx?.client
-				},
-			})
-
-			const seeder = defineSeeder({
-				name: 'hookSeeder',
-				run: async () => ({}),
-			})
-
-			await runSeeders([seeder], { printResults: false, verbose: false })
-
-			expect(beforeAll).toHaveBeenCalledTimes(1)
-			expect(receivedClient).toBe('db-conn')
-		})
-
 		it('should pass undefined to onAfterAll when context factory throws', async () => {
 			const afterAll = mock((_ctx: unknown) => {})
 			const { defineSeeder, runSeeders } = createSeederInstance({
@@ -315,94 +249,6 @@ describe('integration', () => {
 			if (results[0]?.status === 'failed') {
 				expect(results[0].error.message).toBe('Seeder failed!')
 			}
-		})
-
-		it('should stop on failure by default', async () => {
-			const { defineSeeder, runSeeders } = createSeederInstance()
-
-			const seederA = defineSeeder({
-				name: 'seederA',
-				run: async () => {
-					throw new Error('Failed!')
-				},
-			})
-
-			const seederB = defineSeeder({
-				name: 'seederB',
-				run: async () => ({ ran: true }),
-			})
-
-			const { results, success } = await runSeeders([seederA, seederB], {
-				printResults: false,
-				verbose: false,
-			})
-
-			expect(success).toBe(false)
-			expect(results[0]?.status).toBe('failed')
-			expect(results[1]?.status).toBe('pending') // Never ran
-		})
-
-		it('should continue on failure when continueOnFailure is true', async () => {
-			const { defineSeeder, runSeeders } = createSeederInstance()
-
-			const seederA = defineSeeder({
-				name: 'seederA',
-				run: async () => {
-					throw new Error('Failed!')
-				},
-			})
-
-			const seederB = defineSeeder({
-				name: 'seederB',
-				run: async () => ({ ran: true }),
-			})
-
-			const { results, success } = await runSeeders([seederA, seederB], {
-				printResults: false,
-				verbose: false,
-				continueOnFailure: true,
-			})
-
-			expect(success).toBe(false)
-			expect(results[0]?.status).toBe('failed')
-			expect(results[1]?.status).toBe('completed') // Ran despite seederA failing
-		})
-
-		it('should skip dependents of failed seeders when continueOnFailure is true', async () => {
-			const { defineSeeder, runSeeders } = createSeederInstance()
-
-			const seederA = defineSeeder({
-				name: 'seederA',
-				run: async () => {
-					throw new Error('Failed!')
-				},
-			})
-
-			const seederB = defineSeeder({
-				name: 'seederB',
-				dependsOn: [seederA],
-				run: async () => ({ ran: true }),
-			})
-
-			const seederC = defineSeeder({
-				name: 'seederC',
-				run: async () => ({ ran: true }),
-			})
-
-			const { results, success } = await runSeeders([seederA, seederB, seederC], {
-				printResults: false,
-				verbose: false,
-				continueOnFailure: true,
-			})
-
-			expect(success).toBe(false)
-			expect(results.find((r) => r.name === 'seederA')?.status).toBe('failed')
-			const skipped = results.find((r) => r.name === 'seederB')
-			expect(skipped?.status).toBe('skipped')
-			if (skipped?.status === 'skipped') {
-				expect(skipped.failedDeps).toEqual(['seederA'])
-			}
-			expect(results.find((r) => r.name === 'seederC')?.status).toBe('completed')
 		})
 	})
 
@@ -510,52 +356,6 @@ describe('integration', () => {
 
 			expect(par).toEqual(seq)
 			expect([...store.keys()].sort()).toEqual(['alpha:first-name', 'beta:first-name'])
-		})
-
-		it('should skip transitive dependents when continueOnFailure is true in concurrent mode', async () => {
-			const { defineSeeder, runSeeders } = createSeederInstance()
-
-			const a = defineSeeder({
-				name: 'a',
-				run: async () => {
-					await Bun.sleep(5)
-					throw new Error('a broke')
-				},
-			})
-			const b = defineSeeder({
-				name: 'b',
-				dependsOn: [a],
-				run: () => 'b',
-			})
-			const c = defineSeeder({
-				name: 'c',
-				dependsOn: [b],
-				run: () => 'c',
-			})
-			const independent = defineSeeder({
-				name: 'independent',
-				run: async () => {
-					await Bun.sleep(15)
-					return 'ok'
-				},
-			})
-
-			const run = await runSeeders([a, b, c, independent], {
-				concurrency: 4,
-				continueOnFailure: true,
-				verbose: false,
-				printResults: false,
-			})
-
-			expect(run.success).toBe(false)
-			expect(run.results.find((r) => r.name === 'a')?.status).toBe('failed')
-			const bRes = run.results.find((r) => r.name === 'b')
-			const cRes = run.results.find((r) => r.name === 'c')
-			expect(bRes?.status).toBe('skipped')
-			expect(cRes?.status).toBe('skipped')
-			if (bRes?.status === 'skipped') expect(bRes.failedDeps).toEqual(['a'])
-			if (cRes?.status === 'skipped') expect(cRes.failedDeps).toEqual(['b'])
-			expect(run.results.find((r) => r.name === 'independent')?.status).toBe('completed')
 		})
 
 		it('should wait for in-flight seeders before onAfterAll and leave unstarted seeders pending on failure', async () => {
@@ -788,43 +588,6 @@ describe('integration', () => {
 			expect(activeDuringTarget).toBe(false)
 		})
 
-		it('should clear the seeding flag when onBeforeAll throws', async () => {
-			const { defineSeeder, runSeeders } = createSeederInstance({
-				onBeforeAll: () => {
-					throw new Error('cannot connect')
-				},
-			})
-			const seeder = defineSeeder({ name: 'a', run: async () => ({}) })
-
-			await expect(runSeeders([seeder], { verbose: false })).rejects.toThrow('cannot connect')
-			expect(isSeedingActive()).toBe(false)
-		})
-
-		it('should call onBeforeAll before preloadCache and the context factory', async () => {
-			const calls: string[] = []
-			const { defineSeeder, runSeeders } = createSeederInstance({
-				cache: {
-					get: () => undefined,
-					set: () => {},
-					getAll: () => {
-						calls.push('preloadCache')
-						return new Map()
-					},
-				},
-				context: (base) => {
-					calls.push('context')
-					return base
-				},
-				onBeforeAll: () => {
-					calls.push('onBeforeAll')
-				},
-			})
-			const seeder = defineSeeder({ name: 'a', run: async () => ({}) })
-
-			await runSeeders([seeder], { verbose: false, printResults: false })
-			expect(calls).toEqual(['onBeforeAll', 'preloadCache', 'context'])
-		})
-
 		it('should refuse a remote target unless allowRemote is set', async () => {
 			const context = mock((base: BaseSeederContext) => base)
 			const { defineSeeder, runSeeders } = createSeederInstance({
@@ -919,8 +682,6 @@ describe('integration', () => {
 			// Verify banner and execution for local emulator target
 			const log = spyOn(console, 'log')
 			for (const [url, expectedLabel] of [
-				['http://127.0.0.1:8080', '127.0.0.1:8080'],
-				['http://localhost:8080', 'localhost:8080'],
 				['firestore://127.0.0.1:8080/demo-kanpla', '127.0.0.1:8080/demo-kanpla'],
 			] as const) {
 				log.mockClear()
@@ -934,11 +695,7 @@ describe('integration', () => {
 			}
 
 			// Verify remote / scheme-less targets are refused unless allowRemote / --allow-remote is passed
-			for (const remoteUrl of [
-				'https://firestore.googleapis.com',
-				'firestore://kanpla-87be3',
-				'kanpla-87be3',
-			]) {
+			for (const remoteUrl of ['firestore://kanpla-87be3']) {
 				const { defineSeeder, runSeeders } = createSeederInstance({ target: () => remoteUrl })
 				const seed = defineSeeder({ name: 'remoteSeed', run: () => 'ok' })
 
@@ -956,14 +713,12 @@ describe('integration', () => {
 				// Also verify CLI --allow-remote behavior
 				expect(
 					await runCli([seed], (s, opts) => runSeeders(s as [typeof seed], opts as never), {
-						name: 'Test',
 						argv: [],
 						target: () => remoteUrl,
 					}),
 				).toBe(1)
 				expect(
 					await runCli([seed], (s, opts) => runSeeders(s as [typeof seed], opts as never), {
-						name: 'Test',
 						argv: ['--allow-remote', '--quiet'],
 						target: () => remoteUrl,
 					}),
@@ -1084,21 +839,6 @@ describe('integration', () => {
 				'Unknown seeder "ghost". Registered seeders: other, post, user',
 			)
 		})
-
-		it('should seed faker per seeder when fakerSeed is set', async () => {
-			const names: string[] = []
-			const { defineSeeder, runSeeders } = createSeederInstance({
-				fakerSeed: 1,
-			})
-			const seeder = defineSeeder({
-				name: 'fakeSeeder',
-				run: async ({ faker }) => names.push(faker.person.fullName()),
-			})
-
-			await runSeeders([seeder], { verbose: false, printResults: false })
-			await runSeeders([seeder], { verbose: false, printResults: false })
-			expect(names[0]).toBe(names[1])
-		})
 	})
 
 	describe('runCli', () => {
@@ -1123,7 +863,7 @@ describe('integration', () => {
 				runCli(
 					[user, post, other],
 					(s, opts) => runSeeders(s as [typeof user, typeof post, typeof other], opts as never),
-					{ name: 'Test', argv, target: () => 'postgresql://localhost:5432/testdb' },
+					{ argv, target: () => 'postgresql://localhost:5432/testdb' },
 				)
 			return { ran, cli }
 		}

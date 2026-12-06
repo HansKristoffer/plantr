@@ -24,15 +24,6 @@ export function isSeedingActive(): boolean {
 }
 
 /**
- * Set the seeding state directly.
- * Resets the active run count to 1 (true) or 0 (false).
- */
-export function setSeedingActive(active: boolean): void {
-	state[countKey] = active ? 1 : 0
-	state[key] = active
-}
-
-/**
  * Increment the active seeding run counter and mark seeding active.
  * Called automatically by `runSeeders` when execution begins.
  */

@@ -3,7 +3,8 @@ import type { Faker } from '@faker-js/faker'
 import { type RunSeedersCliOptions, runCli } from './cli.js'
 import { createDefineSeeder } from './define-seeder.js'
 import { type AnyExpectFn, type ExpectFn, getDefaultExpect } from './expect.js'
-import { getDefaultFaker, lazyFaker } from './lazy-faker.js'
+import { lazyFaker } from './lazy-faker.js'
+import { lazyProxy } from './lazy-proxy.js'
 import { type FreshRun, runSeedersCore, type SetupHelpers } from './run-seeders.js'
 import { isSeedingActive } from './seeding-state.js'
 import { createStepRunner, type SeederCache, type StepRunner } from './step.js'
@@ -311,13 +312,16 @@ export type SeederInstance<TContext extends object = BaseSeederContext> = {
 
 type FakerConstructor = new (options: { locale: Faker['rawDefinitions'] }) => Faker
 
-/** Create an isolated Faker instance using the same locale definitions as `baseFaker` */
-function cloneFaker(baseFaker: Faker): Faker {
-	const Ctor = baseFaker.constructor as FakerConstructor | undefined
-	if (typeof Ctor === 'function' && 'rawDefinitions' in baseFaker && baseFaker.rawDefinitions) {
-		return new Ctor({ locale: baseFaker.rawDefinitions })
-	}
-	return baseFaker
+/** A new Faker with the locale of `faker`, so it draws its own sequence (a stand-in that is not a Faker is shared) */
+function cloneFaker(faker: Faker): Faker {
+	if (!faker.rawDefinitions) return faker
+	return new (faker.constructor as FakerConstructor)({ locale: faker.rawDefinitions })
+}
+
+type FakerSlot = {
+	name: string
+	isolated: boolean
+	instance?: Faker
 }
 
 /**
@@ -340,12 +344,6 @@ function cloneFaker(baseFaker: Faker): Faker {
  * })
  * ```
  */
-type FakerSlot = {
-	name: string
-	isolated: boolean
-	instance?: Faker
-}
-
 export function createSeederInstance<
 	TExtra extends object = Record<never, never>,
 	TExpect extends AnyExpectFn | undefined = ExpectFn,
@@ -356,8 +354,7 @@ export function createSeederInstance<
 	type TContext = ResolvedContext<TExtra, TExpect>
 
 	const defineSeeder = createDefineSeeder<TContext>()
-	const customFaker = config?.faker && config.faker !== lazyFaker ? config.faker : undefined
-	const resolveBaseFaker = (): Faker => customFaker ?? getDefaultFaker()
+	const baseFaker = config?.faker ?? lazyFaker
 	const customExpect = config?.expect
 	const fakerSeed = config?.fakerSeed
 	const seedPerStep = fakerSeed !== undefined && config?.fakerSeedScope === 'step'
@@ -370,59 +367,22 @@ export function createSeederInstance<
 	) => {
 		// One step runner and faker storage per run, so cache keys, duplicate checks, and scopes are
 		// isolated. The runner is built after setup, since the cache may come from its resources.
-		let stepRunner: StepRunner | undefined
-		const requireStepRunner = (): StepRunner => {
-			if (!stepRunner) throw new Error('plantr: the step runner is used before setup finished')
-			return stepRunner
-		}
+		let stepRunner!: StepRunner
 		const fakerStorage = new AsyncLocalStorage<FakerSlot>()
 		const resolveActiveFaker = (): Faker => {
 			const slot = fakerStorage.getStore()
-			if (!slot) return resolveBaseFaker()
-			if (slot.instance) return slot.instance
-			const base = resolveBaseFaker()
-			if (!slot.isolated) {
-				slot.instance = base
-				return base
+			if (!slot) return baseFaker
+			if (!slot.instance) {
+				slot.instance = slot.isolated ? cloneFaker(baseFaker) : baseFaker
+				if (slot.isolated && fakerSeed !== undefined) {
+					slot.instance.seed(fakerSeed + hashName(slot.name))
+				}
 			}
-			const cloned = cloneFaker(base)
-			if (fakerSeed !== undefined) {
-				cloned.seed(fakerSeed + hashName(slot.name))
-			}
-			slot.instance = cloned
-			return cloned
+			return slot.instance
 		}
 
 		// Lazy proxy: neither loads faker nor clones per-seeder Faker until a seeder accesses ctx.faker
-		const scopedFaker: Faker = new Proxy({} as Faker, {
-			get(_target, prop) {
-				const active = resolveActiveFaker()
-				const value = Reflect.get(active, prop, active)
-				return typeof value === 'function' && prop !== 'constructor' ? value.bind(active) : value
-			},
-			set(_target, prop, value) {
-				const active = resolveActiveFaker()
-				return Reflect.set(active, prop, value, active)
-			},
-			has(_target, prop) {
-				return Reflect.has(resolveActiveFaker(), prop)
-			},
-			ownKeys() {
-				return Reflect.ownKeys(resolveActiveFaker())
-			},
-			getOwnPropertyDescriptor(_target, prop) {
-				const desc = Reflect.getOwnPropertyDescriptor(resolveActiveFaker(), prop)
-				return desc ? { ...desc, configurable: true } : undefined
-			},
-			getPrototypeOf() {
-				return Reflect.getPrototypeOf(resolveActiveFaker())
-			},
-		})
-
-		const mergedOptions: RunSeedersOptions =
-			defaultConcurrency !== undefined && options?.concurrency === undefined
-				? { ...options, concurrency: defaultConcurrency }
-				: (options ?? {})
+		const scopedFaker = lazyProxy(resolveActiveFaker)
 
 		return runSeedersCore(
 			seeders,
@@ -441,12 +401,12 @@ export function createSeederInstance<
 							: undefined,
 					})
 				},
-				preloadCache: () => stepRunner?.preload(),
-				flushCache: () => stepRunner?.flush(),
+				preloadCache: () => stepRunner.preload(),
+				flushCache: () => stepRunner.flush(),
 				context: async (resources) => {
 					const base: BaseSeederContext<ResolvedExpect<TExpect>> = {
 						faker: scopedFaker,
-						step: requireStepRunner().step,
+						step: stepRunner.step,
 						expect: (customExpect ?? getDefaultExpect()) as ResolvedExpect<TExpect>,
 					}
 					if (!config?.context) return base as unknown as TContext
@@ -456,7 +416,6 @@ export function createSeederInstance<
 						: ({ ...base, ...extra } as unknown as TContext)
 				},
 				createSeederScope: ({ name, fresh, concurrent }) => {
-					const stepRunner = requireStepRunner()
 					const stepScope = stepRunner.createScope({
 						seederName: name,
 						fresh,
@@ -481,7 +440,9 @@ export function createSeederInstance<
 				onBeforeAll: config?.onBeforeAll,
 				onAfterAll: config?.onAfterAll,
 			},
-			mergedOptions,
+			defaultConcurrency !== undefined && options?.concurrency === undefined
+				? { ...options, concurrency: defaultConcurrency }
+				: (options ?? {}),
 		)
 	}
 
@@ -497,7 +458,6 @@ export function createSeederInstance<
 			(s, opts) =>
 				runInternal(s as readonly Seeder<TContext, string, unknown, string>[], opts, bannerName),
 			{
-				name: bannerName,
 				argv: options?.argv ?? process.argv.slice(2),
 				target: config?.target,
 				defaultConcurrency,

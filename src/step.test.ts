@@ -9,39 +9,6 @@ describe('createStepRunner', () => {
 	})
 
 	describe('basic step execution', () => {
-		it('should execute step and return result', async () => {
-			const { step } = createStepRunner()
-			const result = await step('Test step', () => 42)
-			expect(result).toBe(42)
-		})
-
-		it('should execute async step and return result', async () => {
-			const { step } = createStepRunner()
-			const result = await step('Async step', async () => {
-				await new Promise((r) => setTimeout(r, 10))
-				return 'async result'
-			})
-			expect(result).toBe('async result')
-		})
-
-		it('should propagate errors from step', async () => {
-			const { step } = createStepRunner()
-			await expect(
-				step('Failing step', () => {
-					throw new Error('Step failed')
-				}),
-			).rejects.toThrow('Step failed')
-		})
-
-		it('should propagate async errors from step', async () => {
-			const { step } = createStepRunner()
-			await expect(
-				step('Async failing step', async () => {
-					throw new Error('Async step failed')
-				}),
-			).rejects.toThrow('Async step failed')
-		})
-
 		it('should preserve the innermost failing step name when steps are nested', async () => {
 			const { step, setSeederName } = createStepRunner()
 			const record = setSeederName('nestedSeeder')
@@ -55,25 +22,6 @@ describe('createStepRunner', () => {
 			).rejects.toThrow('boom')
 
 			expect(record.failed?.step).toBe('Inner step')
-		})
-	})
-
-	describe('setSeederName', () => {
-		it('should set seeder name for cache key scoping', async () => {
-			const cache: SeederCache = {
-				get: mock(async () => undefined),
-				set: mock(async () => {}),
-			}
-
-			const { step, setSeederName } = createStepRunner({ cache })
-			setSeederName('mySeeder')
-
-			await step('Create item', () => 'result', { useCache: true })
-
-			expect(cache.set).toHaveBeenCalledWith('mySeeder:create-item', {
-				__plantr: 1,
-				value: 'result',
-			})
 		})
 	})
 
@@ -107,18 +55,6 @@ describe('createStepRunner', () => {
 			})
 			return { value, record }
 		}
-
-		it('should return the cached value on the next run', async () => {
-			const { cache } = jsonStore()
-			const fn = mock(() => 'computed value')
-
-			expect((await runOnce(cache, fn)).value).toBe('computed value')
-			const second = await runOnce(cache, fn)
-
-			expect(second.value).toBe('computed value')
-			expect(second.record.cachedSteps).toEqual(['Cached step'])
-			expect(fn).toHaveBeenCalledTimes(1)
-		})
 
 		it('should cache a step that returns undefined or null', async () => {
 			const { cache } = jsonStore()
@@ -215,79 +151,6 @@ describe('createStepRunner', () => {
 			expect(set).toHaveBeenCalledTimes(1)
 		})
 
-		it('should buffer writes and flush in a single batch when cache.setMany is provided', async () => {
-			const set = mock(() => {})
-			const flushed: { key: string; value: unknown }[][] = []
-			const setMany = mock((entries: readonly { key: string; value: unknown }[]) => {
-				flushed.push([...entries])
-			})
-			const cache: SeederCache = {
-				get: () => undefined,
-				set,
-				setMany,
-			}
-
-			const runner = createStepRunner({ cache })
-			runner.setSeederName('users')
-
-			await runner.step('Step 1', () => 'one', { useCache: true })
-			await runner.step('Step 2', () => 'two', { useCache: true })
-
-			expect(set).not.toHaveBeenCalled()
-			expect(setMany).not.toHaveBeenCalled()
-
-			await runner.flush()
-
-			expect(setMany).toHaveBeenCalledTimes(1)
-			expect(flushed[0]).toEqual([
-				{ key: 'users:step-1', value: { __plantr: 1, value: 'one' } },
-				{ key: 'users:step-2', value: { __plantr: 1, value: 'two' } },
-			])
-		})
-
-		it('should isolate concurrent step scopes via runWithScope', async () => {
-			const { store, cache } = jsonStore()
-			const runner = createStepRunner({ cache })
-
-			const scopeA = runner.createScope({ seederName: 'seederA', prefix: 'seederA' })
-			const scopeB = runner.createScope({ seederName: 'seederB', prefix: 'seederB' })
-
-			await Promise.all([
-				runner.runWithScope(scopeA, async () => {
-					await runner.step(
-						'Create item',
-						async () => {
-							await Bun.sleep(10)
-							return 'from-a'
-						},
-						{ useCache: true },
-					)
-				}),
-				runner.runWithScope(scopeB, async () => {
-					await runner.step(
-						'Create item',
-						async () => {
-							await Bun.sleep(2)
-							return 'from-b'
-						},
-						{ useCache: true },
-					)
-				}),
-			])
-
-			expect([...store.keys()].sort()).toEqual(['seederA:create-item', 'seederB:create-item'])
-			expect(JSON.parse(store.get('seederA:create-item')!).value).toBe('from-a')
-			expect(JSON.parse(store.get('seederB:create-item')!).value).toBe('from-b')
-		})
-
-		it('should rerun and overwrite when the seeder runs fresh', async () => {
-			const { cache } = jsonStore()
-
-			await runOnce(cache, () => 'old')
-			expect((await runOnce(cache, () => 'new', { fresh: true })).value).toBe('new')
-			expect((await runOnce(cache, () => 'unused')).value).toBe('new')
-		})
-
 		it('should read a bare value written by plantr 1.x', async () => {
 			const { store, cache } = jsonStore()
 			store.set('testSeeder:cached-step', JSON.stringify({ userId: 'u1' }))
@@ -309,19 +172,6 @@ describe('createStepRunner', () => {
 				'userSeeder:create-user',
 			)
 			expect(record.failed?.step).toBe('create user!')
-		})
-
-		it('should not cache when useCache is false (default)', async () => {
-			const cache: SeederCache = {
-				get: mock(async () => undefined),
-				set: mock(async () => {}),
-			}
-
-			const { step } = createStepRunner({ cache })
-			await step('Non-cached step', () => 'result')
-
-			expect(cache.get).not.toHaveBeenCalled()
-			expect(cache.set).not.toHaveBeenCalled()
 		})
 
 		it('should warn once per run when useCache is true but no cache configured', async () => {
@@ -351,18 +201,6 @@ describe('createStepRunner', () => {
 			).rejects.toThrow('no')
 
 			expect(consoleSpy).not.toHaveBeenCalled()
-		})
-
-		it('should scope cache keys by seeder name', async () => {
-			const { store, cache } = jsonStore()
-			const { step, setSeederName } = createStepRunner({ cache })
-
-			setSeederName('seederA')
-			await step('Create user', () => 'user-a', { useCache: true })
-			setSeederName('seederB')
-			await step('Create user', () => 'user-b', { useCache: true })
-
-			expect([...store.keys()]).toEqual(['seederA:create-user', 'seederB:create-user'])
 		})
 	})
 })

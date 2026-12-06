@@ -3,7 +3,7 @@ import { runCli } from './cli.js'
 import { createSeederInstance } from './create-seeder-instance.js'
 import { CircularDependencyError, UnknownSeederError } from './dependency-resolver.js'
 import { isSeedUsageError, SeedUsageError, usageErrorSymbol } from './errors.js'
-import { SeedTargetError } from './run-seeders.js'
+import { SeedTargetError } from './target.js'
 
 describe('usage errors', () => {
 	beforeEach(() => {
@@ -43,7 +43,6 @@ describe('usage errors', () => {
 		const seeder = defineSeeder({ name: 'a', run: () => 1 })
 		return () =>
 			runCli([seeder], (s, opts) => runSeeders(s as [typeof seeder], opts as never), {
-				name: 'Test',
 				argv: ['--quiet'],
 			})
 	}

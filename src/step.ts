@@ -178,16 +178,6 @@ export function createStepRunner(config?: StepRunnerConfig): StepRunner {
 	let preloaded: Map<string, unknown> | undefined
 	let warnedNoCache = false
 
-	const setSeederName = (name: string, options?: { fresh?: boolean }): StepRecord => {
-		const record: StepRecord = { cachedSteps: [] }
-		fallbackScope = {
-			seederName: name,
-			fresh: options?.fresh ?? false,
-			record,
-		}
-		return record
-	}
-
 	const createScope = (options: {
 		seederName: string
 		fresh?: boolean
@@ -198,6 +188,11 @@ export function createStepRunner(config?: StepRunnerConfig): StepRunner {
 		record: { cachedSteps: [] },
 		prefix: options.prefix,
 	})
+
+	const setSeederName = (name: string, options?: { fresh?: boolean }): StepRecord => {
+		fallbackScope = createScope({ seederName: name, fresh: options?.fresh })
+		return fallbackScope.record
+	}
 
 	const runWithScope = <T>(scope: StepScope, fn: () => Promise<T>): Promise<T> =>
 		scopeStorage.run(scope, fn)
@@ -250,7 +245,7 @@ export function createStepRunner(config?: StepRunnerConfig): StepRunner {
 			let wasCached = false
 
 			if (useCache && cache) {
-				const rawKey = options.key !== undefined ? options.key : slugify(description)
+				const rawKey = options.key ?? slugify(description)
 				const cacheKey = scope.seederName ? `${scope.seederName}:${rawKey}` : rawKey
 
 				if (usedKeys.has(cacheKey)) {
@@ -268,18 +263,12 @@ export function createStepRunner(config?: StepRunnerConfig): StepRunner {
 						? preloaded.get(cacheKey)
 						: await cache.get(cacheKey)
 
-				if (isCacheEntry(stored) && stored.version === version) {
-					result = stored.value as T
-					wasCached = true
-				} else if (
-					stored !== undefined &&
-					stored !== null &&
-					!isCacheEntry(stored) &&
-					version === undefined
-				) {
-					// Written by plantr 1.x, which stored the value bare
-					result = stored as T
-					wasCached = true
+				// A value that is not an envelope was written bare by plantr 1.x; it has no version
+				wasCached = isCacheEntry(stored)
+					? stored.version === version
+					: stored !== undefined && stored !== null && version === undefined
+				if (wasCached) {
+					result = (isCacheEntry(stored) ? stored.value : stored) as T
 				} else {
 					result = await run()
 					const entry: CacheEntry =
@@ -293,13 +282,11 @@ export function createStepRunner(config?: StepRunnerConfig): StepRunner {
 						await cache.set(cacheKey, entry)
 					}
 				}
-			} else if (useCache && !cache) {
-				if (!warnedNoCache) {
+			} else {
+				if (useCache && !warnedNoCache) {
 					warnedNoCache = true
 					print(`${prefix}${colorize('⚠ Cache not configured, running without cache', 'yellow')}`)
 				}
-				result = await run()
-			} else {
 				result = await run()
 			}
 

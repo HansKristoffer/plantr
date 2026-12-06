@@ -67,8 +67,6 @@ describe('TypeScript ergonomics and type safety', () => {
 			run: ({ flag }) => flag,
 		})
 		assertType<Equal<SeederOutput<typeof sLegacy>, boolean>>()
-
-		expect(true).toBe(true)
 	})
 
 	it('enforces context compatibility across instances (contravariance)', () => {
@@ -109,8 +107,6 @@ describe('TypeScript ergonomics and type safety', () => {
 				// @ts-expect-error seederB requires { b } which dbA does not provide
 				seederB,
 			]))
-
-		expect(true).toBe(true)
 	})
 
 	it('catches missing dependencies, only/fresh typos, and types outputs & results', () => {
@@ -215,8 +211,6 @@ describe('TypeScript ergonomics and type safety', () => {
 			const dynamic: Seeder<BaseSeederContext>[] = [user, post]
 			await runSeeders(dynamic, { only: ['any-name'], fresh: ['any-name'] })
 		})
-
-		expect(true).toBe(true)
 	})
 
 	it('types StepOptions and SeederCache cleanly without unsafe casts', () => {
@@ -248,8 +242,6 @@ describe('TypeScript ergonomics and type safety', () => {
 				await step('bad4', () => 1, { useCache: true, version: 1n })
 			},
 		})
-
-		expect(true).toBe(true)
 	})
 
 	it('types the default expect with the matchers bun:test and Vitest share', () => {
@@ -296,8 +288,6 @@ describe('TypeScript ergonomics and type safety', () => {
 				exp(order.id).toBeTypeOf('text')
 			},
 		})
-
-		expect(true).toBe(true)
 	})
 
 	it('types portable ExpectFn and custom expect (bun:test & Vitest-shaped) cleanly', () => {
@@ -385,8 +375,6 @@ describe('TypeScript ergonomics and type safety', () => {
 				exp(true).toBeTruthy()
 			},
 		})
-
-		expect(true).toBe(true)
 	})
 	it('infers resources from setup for the context factory and teardown', () => {
 		type Db = { close: () => Promise<void>; query: (sql: string) => number }
@@ -423,6 +411,5 @@ describe('TypeScript ergonomics and type safety', () => {
 				return {}
 			},
 		})
-		expect(true).toBe(true)
 	})
 })
