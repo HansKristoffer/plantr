@@ -8,7 +8,7 @@ let loadedFaker: Faker | undefined
  * Synchronously load the default English Faker instance on first access.
  * Defers the ~35ms locale initialization cost until a seeder actually uses `faker`.
  */
-export function getDefaultFaker(): Faker {
+function getDefaultFaker(): Faker {
 	loadedFaker ??= (createRequire(import.meta.url)('@faker-js/faker/locale/en') as { faker: Faker })
 		.faker
 	return loadedFaker

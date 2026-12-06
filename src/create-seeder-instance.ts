@@ -3,7 +3,7 @@ import type { Faker } from '@faker-js/faker'
 import { type RunSeedersCliOptions, runCli } from './cli.js'
 import { createDefineSeeder } from './define-seeder.js'
 import { type AnyExpectFn, type ExpectFn, getDefaultExpect } from './expect.js'
-import { getDefaultFaker, lazyFaker } from './lazy-faker.js'
+import { lazyFaker } from './lazy-faker.js'
 import { lazyProxy } from './lazy-proxy.js'
 import { type FreshRun, runSeedersCore, type SetupHelpers } from './run-seeders.js'
 import { isSeedingActive } from './seeding-state.js'
@@ -312,13 +312,9 @@ export type SeederInstance<TContext extends object = BaseSeederContext> = {
 
 type FakerConstructor = new (options: { locale: Faker['rawDefinitions'] }) => Faker
 
-/** Create an isolated Faker instance using the same locale definitions as `baseFaker` */
-function cloneFaker(baseFaker: Faker): Faker {
-	const Ctor = baseFaker.constructor as FakerConstructor | undefined
-	if (typeof Ctor === 'function' && 'rawDefinitions' in baseFaker && baseFaker.rawDefinitions) {
-		return new Ctor({ locale: baseFaker.rawDefinitions })
-	}
-	return baseFaker
+/** A new Faker with the locale of `faker`, so it draws its own sequence */
+function cloneFaker(faker: Faker): Faker {
+	return new (faker.constructor as FakerConstructor)({ locale: faker.rawDefinitions })
 }
 
 type FakerSlot = {
@@ -357,8 +353,7 @@ export function createSeederInstance<
 	type TContext = ResolvedContext<TExtra, TExpect>
 
 	const defineSeeder = createDefineSeeder<TContext>()
-	const customFaker = config?.faker && config.faker !== lazyFaker ? config.faker : undefined
-	const resolveBaseFaker = (): Faker => customFaker ?? getDefaultFaker()
+	const baseFaker = config?.faker ?? lazyFaker
 	const customExpect = config?.expect
 	const fakerSeed = config?.fakerSeed
 	const seedPerStep = fakerSeed !== undefined && config?.fakerSeedScope === 'step'
@@ -371,17 +366,13 @@ export function createSeederInstance<
 	) => {
 		// One step runner and faker storage per run, so cache keys, duplicate checks, and scopes are
 		// isolated. The runner is built after setup, since the cache may come from its resources.
-		let stepRunner: StepRunner | undefined
-		const requireStepRunner = (): StepRunner => {
-			if (!stepRunner) throw new Error('plantr: the step runner is used before setup finished')
-			return stepRunner
-		}
+		let stepRunner!: StepRunner
 		const fakerStorage = new AsyncLocalStorage<FakerSlot>()
 		const resolveActiveFaker = (): Faker => {
 			const slot = fakerStorage.getStore()
-			if (!slot) return resolveBaseFaker()
+			if (!slot) return baseFaker
 			if (!slot.instance) {
-				slot.instance = slot.isolated ? cloneFaker(resolveBaseFaker()) : resolveBaseFaker()
+				slot.instance = slot.isolated ? cloneFaker(baseFaker) : baseFaker
 				if (slot.isolated && fakerSeed !== undefined) {
 					slot.instance.seed(fakerSeed + hashName(slot.name))
 				}
@@ -391,11 +382,6 @@ export function createSeederInstance<
 
 		// Lazy proxy: neither loads faker nor clones per-seeder Faker until a seeder accesses ctx.faker
 		const scopedFaker = lazyProxy(resolveActiveFaker)
-
-		const mergedOptions: RunSeedersOptions =
-			defaultConcurrency !== undefined && options?.concurrency === undefined
-				? { ...options, concurrency: defaultConcurrency }
-				: (options ?? {})
 
 		return runSeedersCore(
 			seeders,
@@ -414,12 +400,12 @@ export function createSeederInstance<
 							: undefined,
 					})
 				},
-				preloadCache: () => stepRunner?.preload(),
-				flushCache: () => stepRunner?.flush(),
+				preloadCache: () => stepRunner.preload(),
+				flushCache: () => stepRunner.flush(),
 				context: async (resources) => {
 					const base: BaseSeederContext<ResolvedExpect<TExpect>> = {
 						faker: scopedFaker,
-						step: requireStepRunner().step,
+						step: stepRunner.step,
 						expect: (customExpect ?? getDefaultExpect()) as ResolvedExpect<TExpect>,
 					}
 					if (!config?.context) return base as unknown as TContext
@@ -429,7 +415,6 @@ export function createSeederInstance<
 						: ({ ...base, ...extra } as unknown as TContext)
 				},
 				createSeederScope: ({ name, fresh, concurrent }) => {
-					const stepRunner = requireStepRunner()
 					const stepScope = stepRunner.createScope({
 						seederName: name,
 						fresh,
@@ -454,7 +439,7 @@ export function createSeederInstance<
 				onBeforeAll: config?.onBeforeAll,
 				onAfterAll: config?.onAfterAll,
 			},
-			mergedOptions,
+			{ ...options, concurrency: options?.concurrency ?? defaultConcurrency },
 		)
 	}
 
