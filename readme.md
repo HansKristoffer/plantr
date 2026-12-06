@@ -230,8 +230,6 @@ run: async ({ expect, prisma }) => {
 
 `bun:test` matchers outside that set, such as `toBeString`, `toBeArray` or the mock matchers, still run on Bun but are not on `ExpectFn`. Keep their types by passing `bun:test`'s `expect` (`import { expect } from 'bun:test'`, then `createSeederInstance({ expect })`), or use the portable form (`toBeTypeOf('string')`). A custom `expect` keeps its own type on `ctx.expect`, and one that is compatible with `ExpectFn` (such as Vitest's) can depend on seeders defined on an instance that uses the default `expect`.
 
-> **Upgrading from 2.1:** 2.2.0 changed `ctx.expect`'s type from `bun:test`'s `expect` to `ExpectFn` without saying so, and that `ExpectFn` lacked `toMatchObject`, `.resolves`/`.rejects`, `toBeCloseTo` and the asymmetric matchers. They are back, so seeders written for 2.1 compile again without passing `expect`. Only the `bun:test`-only matchers above still need it.
-
 ### `defineSeeder(config)`
 
 ```typescript
@@ -515,7 +513,3 @@ When a seeder fails, the summary names the failing step and prints the whole err
 ## License
 
 MIT
-
-## Releasing
-
-Squash PRs with conventional titles (`fix:`, `feat:`, or `feat!:`). Release Please keeps the version and changelog in a release PR; merge that PR to publish with release notes and npm provenance. See [release and recovery instructions](docs/releasing.md).
